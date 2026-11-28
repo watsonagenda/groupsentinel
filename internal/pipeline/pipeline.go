@@ -32,6 +32,8 @@ type Pipeline struct {
 	LLM    llm.Classifier
 	Sink   *sink.Sink
 	Log    func(string, ...any)
+	// ExtraStatus 允许 app 追加一段运行期状态（如协议端丢弃计数），由 状态 命令展示。
+	ExtraStatus func() string
 
 	mu         sync.Mutex
 	buf        []model.Message
@@ -229,8 +231,14 @@ func (p *Pipeline) statusText() string {
 	p.mu.Lock()
 	pending := len(p.buf)
 	p.mu.Unlock()
-	return fmt.Sprintf("最近24小时：共 %d 条，立即转发 %d，日报 %d，忽略 %d；待判定 %d 条",
+	text := fmt.Sprintf("最近24小时：共 %d 条，立即转发 %d，日报 %d，忽略 %d；待判定 %d 条",
 		counts["total"], counts["immediate"], counts["digest"], counts["ignored"], pending)
+	if p.ExtraStatus != nil {
+		if extra := p.ExtraStatus(); extra != "" {
+			text += "\n" + extra
+		}
+	}
+	return text
 }
 
 // DigestText 生成一份日报文本。

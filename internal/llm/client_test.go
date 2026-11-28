@@ -74,6 +74,23 @@ func TestClientClassifyHappyPath(t *testing.T) {
 	}
 }
 
+func TestClassifyEmptyBatchMakesNoRequest(t *testing.T) {
+	hit := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hit = true
+		fmt.Fprint(w, `{"choices":[]}`)
+	}))
+	defer srv.Close()
+	client := NewClient(srv.URL, "k", "m", 5*time.Second)
+	got, err := client.Classify(context.Background(), "", nil, nil)
+	if err != nil || got != nil {
+		t.Fatalf("空批次应直接返回 nil,nil：%v %v", got, err)
+	}
+	if hit {
+		t.Fatal("空批次不应发出 HTTP 请求")
+	}
+}
+
 func TestClientClassifyErrorPaths(t *testing.T) {
 	cases := []struct {
 		name   string

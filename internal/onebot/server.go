@@ -8,12 +8,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -89,6 +91,14 @@ type Server struct {
 	Messages chan model.Message
 	Commands chan string
 
+	// echo 机制的待响应表：Call 发带 echo 的请求，读循环按 echo 投递回执。
+	pendMu  sync.Mutex
+	pending map[string]chan json.RawMessage
+	echoSeq atomic.Int64
+	dropped atomic.Int64
+	groupMu sync.Mutex
+	groups  map[string]string
+
 	mu      sync.Mutex
 	conn    *websocket.Conn
 	writeMu sync.Mutex
@@ -100,6 +110,8 @@ func New(token, master string) *Server {
 		Master:   master,
 		Messages: make(chan model.Message, 256),
 		Commands: make(chan string, 32),
+		pending:  make(map[string]chan json.RawMessage),
+		groups:   make(map[string]string),
 		Log:      func(string, ...any) {},
 	}
 }
@@ -153,6 +165,22 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) onFrame(data []byte) {
+	// 带 echo 的帧是 API 回执，走 pending 表
+	var head struct {
+		Echo string `json:"echo"`
+	}
+	if err := json.Unmarshal(data, &head); err == nil && head.Echo != "" {
+		s.pendMu.Lock()
+		ch, ok := s.pending[head.Echo]
+		s.pendMu.Unlock()
+		if ok {
+			select {
+			case ch <- data:
+			default:
+			}
+		}
+		return
+	}
 	var ev Event
 	if err := json.Unmarshal(data, &ev); err != nil || ev.PostType != "message" {
 		return
@@ -180,6 +208,7 @@ func (s *Server) onFrame(data []byte) {
 			TS:         ev.Time,
 		}:
 		default:
+			s.dropped.Add(1)
 			s.Log("消息队列已满，丢弃一条（%s）", ev.GroupID.String())
 		}
 	case "private":
@@ -190,6 +219,85 @@ func (s *Server) onFrame(data []byte) {
 			}
 		}
 	}
+}
+
+// Call 通过同一条连接调用 OneBot API 并等待回执（带超时）。
+func (s *Server) Call(ctx context.Context, action string, params map[string]any, timeout time.Duration) (json.RawMessage, error) {
+	conn := s.connLocked()
+	if conn == nil {
+		return nil, errors.New("协议端未连接")
+	}
+	echo := fmt.Sprintf("gs-%d", s.echoSeq.Add(1))
+	ch := make(chan json.RawMessage, 1)
+	s.pendMu.Lock()
+	s.pending[echo] = ch
+	s.pendMu.Unlock()
+	defer func() {
+		s.pendMu.Lock()
+		delete(s.pending, echo)
+		s.pendMu.Unlock()
+	}()
+
+	payload := map[string]any{"action": action, "params": params, "echo": echo}
+	s.writeMu.Lock()
+	err := conn.WriteJSON(payload)
+	s.writeMu.Unlock()
+	if err != nil {
+		return nil, fmt.Errorf("发送 %s 失败: %w", action, err)
+	}
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case raw := <-ch:
+		return raw, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return nil, fmt.Errorf("等待 %s 回执超时", action)
+	}
+}
+
+// GroupName 查询并缓存群名称；失败时返回空串（调用方按群号显示）。
+func (s *Server) GroupName(ctx context.Context, groupID string) string {
+	s.groupMu.Lock()
+	name, ok := s.groups[groupID]
+	s.groupMu.Unlock()
+	if ok {
+		return name
+	}
+	if groupID == "" {
+		return ""
+	}
+	params := map[string]any{}
+	if gid, err := strconv.ParseInt(groupID, 10, 64); err == nil {
+		params["group_id"] = gid
+	} else {
+		params["group_id"] = groupID
+	}
+	raw, err := s.Call(ctx, "get_group_info", params, 3*time.Second)
+	if err != nil {
+		return ""
+	}
+	var resp struct {
+		Status string `json:"status"`
+		Retcode int64  `json:"retcode"`
+		Data    struct {
+			GroupName string `json:"group_name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil || resp.Data.GroupName == "" {
+		return ""
+	}
+	s.groupMu.Lock()
+	s.groups[groupID] = resp.Data.GroupName
+	s.groupMu.Unlock()
+	return resp.Data.GroupName
+}
+
+// Dropped 返回因队列满被丢弃的消息数（供 状态 命令暴露）。
+func (s *Server) Dropped() int64 {
+	return s.dropped.Load()
 }
 
 // SendGroupText 向指定群发送文本（fire-and-forget，不等 echo）。

@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -223,6 +224,122 @@ func TestRuleCommandWithSpaces(t *testing.T) {
 	// 缺少类型
 	if reply := pl.HandleCommand("规则 广告"); !strings.Contains(reply, "用法") {
 		t.Fatalf("缺类型应给出用法：%s", reply)
+	}
+}
+
+func TestIngestDedupAndAllowlist(t *testing.T) {
+	pl, _, _ := newTestPipeline(t)
+	msg := model.Message{Source: "qq", GroupID: "g1", SenderID: "u1", Text: "同一条", TS: 1}
+	if dropped, _ := pl.Ingest(msg); dropped {
+		t.Fatal("首条不应被丢弃")
+	}
+	if dropped, _ := pl.Ingest(msg); !dropped {
+		// 去重走的是入库层：第二次 uid 相同，Ingest 返回 dup
+		t.Fatal("重复消息应被识别")
+	}
+	counts, _ := pl.Store.Counts(0)
+	if counts["total"] != 1 {
+		t.Fatalf("重复消息不应二次入库：%+v", counts)
+	}
+
+	// 白名单外的群直接丢弃
+	outside := model.Message{Source: "qq", GroupID: "g2", SenderID: "u1", Text: "别的群", TS: 2}
+	dropped, err := pl.Ingest(outside)
+	if err != nil || !dropped {
+		t.Fatalf("白名单外的群应被丢弃：dropped=%v err=%v", dropped, err)
+	}
+}
+
+func TestDigestCapsAtTwenty(t *testing.T) {
+	cfg := &config.Config{
+		LLM:     config.LLM{Batch: config.Batch{MaxSize: 100, MaxWaitSeconds: 0}, MaxExamples: 8},
+		Storage: config.Storage{Path: t.TempDir()},
+	}
+	st, err := store.Open(cfg.Storage.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	engine, err := rules.New([]string{"g1"}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl := New(cfg, st, engine, stubClassifier{imp: func(string) int { return 2 }}, &sink.Sink{})
+	for i := 0; i < 25; i++ {
+		if _, err := pl.Ingest(model.Message{Source: "qq", GroupID: "g1", Text: fmt.Sprintf("消息%d", i), TS: int64(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := pl.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	digest := pl.DigestText(24)
+	if n := strings.Count(digest, "- ["); n != 20 {
+		t.Fatalf("日报最多 20 条，得到 %d", n)
+	}
+	if !strings.Contains(digest, "消息24") {
+		t.Fatal("日报应保留最新的消息")
+	}
+}
+
+func TestStatusExtraStatus(t *testing.T) {
+	pl, _, _ := newTestPipeline(t)
+	pl.ExtraStatus = func() string { return "协议端队列满丢弃 3 条" }
+	status := pl.HandleCommand("状态")
+	if !strings.Contains(status, "协议端队列满丢弃 3 条") {
+		t.Fatalf("附加状态未展示：%s", status)
+	}
+}
+
+func TestConcurrentIngestFlushLabel(t *testing.T) {
+	// 并发灌入 + 判定 + 标注，race 检测器会抓数据竞争
+	cfg := &config.Config{
+		LLM:     config.LLM{Batch: config.Batch{MaxSize: 5, MaxWaitSeconds: 0}, MaxExamples: 8},
+		Storage: config.Storage{Path: t.TempDir()},
+	}
+	st, err := store.Open(cfg.Storage.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	engine, err := rules.New([]string{"g1"}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl := New(cfg, st, engine, stubClassifier{imp: func(string) int { return 2 }}, &sink.Sink{})
+
+	var wg sync.WaitGroup
+	for w := 0; w < 8; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				if _, err := pl.Ingest(model.Message{
+					Source: "qq", GroupID: "g1", SenderID: fmt.Sprintf("u%d", w),
+					Text: fmt.Sprintf("w%d-i%d", w, i), TS: int64(w*100 + i),
+				}); err != nil {
+					t.Error(err)
+					return
+				}
+				if i%3 == 0 {
+					_ = pl.HandleCommand(fmt.Sprintf("重要 %d", i+1))
+				}
+				if i%5 == 0 {
+					_ = pl.MaybeFlush(context.Background())
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	if err := pl.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	counts, err := pl.Store.Counts(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts["total"] != 160 {
+		t.Fatalf("应全部入库 160 条，得到 %d", counts["total"])
 	}
 }
 

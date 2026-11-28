@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -66,6 +67,12 @@ func Run(cfgPath string) error {
 
 	pl := pipeline.New(cfg, st, engine, classifier, sk)
 	pl.Log = log.Printf
+	pl.ExtraStatus = func() string {
+		if dropped := server.Dropped(); dropped > 0 {
+			return fmt.Sprintf("协议端队列满丢弃 %d 条（可调大或扩容）", dropped)
+		}
+		return ""
+	}
 
 	if cfg.Sink.DryRun {
 		log.Printf("演练模式：判定结果只记录不外发；确认后把 sink.dry_run 改为 false 才真正转发")
@@ -96,6 +103,12 @@ func consume(ctx context.Context, cfg *config.Config, server *onebot.Server, pl 
 		case <-ctx.Done():
 			return
 		case msg := <-server.Messages:
+			// 群名只在每个群的首次消息时查一次（带短超时），失败就退回群号显示
+			if msg.GroupName == "" && msg.GroupID != "" {
+				nameCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+				msg.GroupName = server.GroupName(nameCtx, msg.GroupID)
+				cancel()
+			}
 			if _, err := pl.Ingest(msg); err != nil {
 				log.Printf("入库失败：%v", err)
 			}

@@ -150,3 +150,90 @@ func TestServerRoundTrip(t *testing.T) {
 		t.Fatalf("转发帧内容不对：%s", data)
 	}
 }
+
+// TestCallEcho 验证 echo 请求/回执闭环与群名缓存。
+func TestCallEchoAndGroupName(t *testing.T) {
+	s := New("", "999")
+	s.Log = func(string, ...any) {}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	go func() { _ = s.ListenAndServe("127.0.0.1", port) }()
+
+	var conn *websocket.Conn
+	url := fmt.Sprintf("ws://127.0.0.1:%d/", port)
+	for i := 0; i < 100; i++ {
+		c, _, dialErr := websocket.DefaultDialer.Dial(url, nil)
+		if dialErr == nil {
+			conn = c
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if conn == nil {
+		t.Fatal("连不上服务")
+	}
+	defer conn.Close()
+
+	// 客户端侧：收到 API 请求 -> 回一封带同样 echo 的响应
+	go func() {
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		_, req, err := conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		var parsed struct {
+			Action string `json:"action"`
+			Echo   string `json:"echo"`
+		}
+		if err := json.Unmarshal(req, &parsed); err != nil || parsed.Action != "get_group_info" || parsed.Echo == "" {
+			t.Errorf("API 请求帧不对：%s", req)
+			return
+		}
+		resp := fmt.Sprintf(`{"status":"ok","retcode":0,"data":{"group_name":"测试一群"},"echo":%q}`, parsed.Echo)
+		_ = conn.WriteMessage(websocket.TextMessage, []byte(resp))
+	}()
+
+	name := s.GroupName(context.Background(), "555")
+	if name != "测试一群" {
+		t.Fatalf("群名解析不对：%q", name)
+	}
+	// 第二次必须走缓存：不再发请求，直接返回值
+	if again := s.GroupName(context.Background(), "555"); again != "测试一群" {
+		t.Fatalf("群名缓存失效：%q", again)
+	}
+	// 未知群的查询在无客户端响应时会超时返回空，而不是崩溃
+	if got := s.GroupName(context.Background(), "999999"); got != "" {
+		t.Fatalf("超时应返回空串，得到 %q", got)
+	}
+}
+
+func TestTokenRejectedWithoutAuth(t *testing.T) {
+	s := New("secret-token", "999")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	go func() { _ = s.ListenAndServe("127.0.0.1", port) }()
+
+	url := fmt.Sprintf("ws://127.0.0.1:%d/", port)
+	_, resp, err := websocket.DefaultDialer.Dial(url, nil)
+	if err == nil {
+		t.Fatal("无 token 的连接必须被拒绝")
+	}
+	if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("应返回 401，得到 %v", resp)
+	}
+}
+
+func TestGroupNameWithoutConnection(t *testing.T) {
+	s := New("", "999")
+	if got := s.GroupName(context.Background(), "555"); got != "" {
+		t.Fatalf("未连接时应返回空串而不是 panic，得到 %q", got)
+	}
+}

@@ -104,6 +104,38 @@ func TestMalformedLinesAreSkipped(t *testing.T) {
 	}
 }
 
+func TestVerdictOverwriteOrdering(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	seq, err := st.AppendMessage(&Record{GroupID: "g1", Text: "x", TS: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AppendVerdict(Verdict{Seq: seq, Importance: 3, Category: "第一次"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AppendVerdict(Verdict{Seq: seq, Importance: 1, Category: "改判"}); err != nil {
+		t.Fatal(err)
+	}
+	_, bySeq, err := st.ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bySeq[seq].Importance != 1 || bySeq[seq].Category != "改判" {
+		t.Fatalf("后写的判定应覆盖先写的：%+v", bySeq[seq])
+	}
+	counts, err := st.Counts(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts["ignored"] != 1 || counts["immediate"] != 0 {
+		t.Fatalf("统计应按最终判定：%+v", counts)
+	}
+}
+
 func TestMissingFilesAreTolerated(t *testing.T) {
 	st, err := Open(t.TempDir())
 	if err != nil {

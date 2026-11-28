@@ -84,6 +84,22 @@ func TestParseVerdictsFallback(t *testing.T) {
 	}
 }
 
+func TestParseVerdictsTypeTolerance(t *testing.T) {
+	msgs := []model.Message{{Seq: 1, Text: "a"}, {Seq: 2, Text: "b"}, {Seq: 3, Text: "c"}}
+	// id/importance 以字符串给出；importance 越界应被夹到 2；未知 id 不该插队
+	raw := `[{"id":"1","importance":"3"},{"id":2,"importance":9},{"id":99,"importance":1}]`
+	got := ParseVerdicts(raw, msgs)
+	if got[0].Importance != 3 {
+		t.Fatalf("字符串 id/importance 应能解析：%+v", got[0])
+	}
+	if got[1].Importance != 2 {
+		t.Fatalf("越界 importance 应夹到 2：%+v", got[1])
+	}
+	if got[2].Importance != 2 {
+		t.Fatalf("缺失条目应降级 2：%+v", got[2])
+	}
+}
+
 func TestOffClassifier(t *testing.T) {
 	msgs := []model.Message{{Seq: 1}, {Seq: 2}}
 	got, err := Off{}.Classify(nil, "", nil, msgs) //nolint:staticcheck // 测试里不需要 context
