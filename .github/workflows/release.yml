@@ -33,3 +33,20 @@ jobs:
         with:
           name: qunshao-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: 汇总为 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p out && cp dist/*/* out/
+          gh release create "${{ github.ref_name }}" out/* \
+            --title "群哨 ${{ github.ref_name }}" \
+            --notes "三平台可执行文件。用法见 README：qunshao init -c config.yaml"
+          || gh release upload "${{ github.ref_name }}" out/* --clobber
