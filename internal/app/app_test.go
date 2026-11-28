@@ -1,6 +1,9 @@
 package app
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestParseClock(t *testing.T) {
 	cases := []struct {
@@ -22,5 +25,26 @@ func TestParseClock(t *testing.T) {
 		if ok != c.ok || (ok && (h != c.h || m != c.m)) {
 			t.Errorf("parseClock(%q) = %d:%d,%v，期望 %d:%d,%v", c.raw, h, m, ok, c.h, c.m, c.ok)
 		}
+	}
+}
+
+func TestShouldFireDigest(t *testing.T) {
+	at := func(h, m int) time.Time {
+		return time.Date(2026, 11, 28, h, m, 0, 0, time.UTC)
+	}
+	if !shouldFireDigest(at(21, 0), 21, 0, "") {
+		t.Fatal("21:00 且今天没发过，应当发送")
+	}
+	if shouldFireDigest(at(21, 0), 21, 0, "2026-11-28") {
+		t.Fatal("今天已发过，不应重复")
+	}
+	if !shouldFireDigest(at(21, 0), 21, 0, "2026-11-27") {
+		t.Fatal("跨天（上次是昨天）应允许再发")
+	}
+	if shouldFireDigest(at(20, 59), 21, 0, "") {
+		t.Fatal("差一分钟不应发送")
+	}
+	if shouldFireDigest(at(21, 1), 21, 0, "") {
+		t.Fatal("过点不应补发")
 	}
 }

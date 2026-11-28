@@ -141,7 +141,7 @@ func digestLoop(ctx context.Context, cfg *config.Config, pl *pipeline.Pipeline, 
 		}
 		now := time.Now()
 		stamp := now.Format("2006-01-02")
-		if now.Hour() == hour && now.Minute() == minute && lastDay != stamp {
+		if shouldFireDigest(now, hour, minute, lastDay) {
 			lastDay = stamp
 			text := pl.DigestText(cfg.Digest.Hours)
 			if err := server.SendPrivateText(ctx, cfg.Account.MasterQQ, "【群哨日报】\n"+text); err != nil {
@@ -162,4 +162,13 @@ func parseClock(s string) (int, int, bool) {
 		return 0, 0, false
 	}
 	return h, m, true
+}
+
+// shouldFireDigest 决定这一刻是否该发日报：到了设定时刻且今天还没发过。
+// 抽成纯函数是为了能对时间边界做测试。
+func shouldFireDigest(now time.Time, hour, minute int, lastDay string) bool {
+	if now.Hour() != hour || now.Minute() != minute {
+		return false
+	}
+	return lastDay != now.Format("2006-01-02")
 }
