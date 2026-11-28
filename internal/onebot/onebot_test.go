@@ -222,12 +222,22 @@ func TestTokenRejectedWithoutAuth(t *testing.T) {
 	go func() { _ = s.ListenAndServe("127.0.0.1", port) }()
 
 	url := fmt.Sprintf("ws://127.0.0.1:%d/", port)
-	_, resp, err := websocket.DefaultDialer.Dial(url, nil)
-	if err == nil {
-		t.Fatal("无 token 的连接必须被拒绝")
+	// 等服务端起来：TCP 层拒绝（resp==nil）不算数，要拿到 HTTP 握手响应
+	var resp *http.Response
+	for i := 0; i < 100; i++ {
+		_, r, dialErr := websocket.DefaultDialer.Dial(url, nil)
+		if r != nil {
+			resp = r
+			break
+		}
+		_ = dialErr
+		time.Sleep(20 * time.Millisecond)
 	}
-	if resp == nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("应返回 401，得到 %v", resp)
+	if resp == nil {
+		t.Fatal("始终没拿到握手响应（服务未起来？）")
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("应返回 401，得到 %d", resp.StatusCode)
 	}
 }
 

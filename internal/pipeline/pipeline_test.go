@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 	"testing"
 
 	"github.com/watsonagenda/groupsentinel/internal/config"
@@ -265,8 +266,9 @@ func TestDigestCapsAtTwenty(t *testing.T) {
 		t.Fatal(err)
 	}
 	pl := New(cfg, st, engine, stubClassifier{imp: func(string) int { return 2 }}, &sink.Sink{})
+	now := time.Now().Unix()
 	for i := 0; i < 25; i++ {
-		if _, err := pl.Ingest(model.Message{Source: "qq", GroupID: "g1", Text: fmt.Sprintf("消息%d", i), TS: int64(i)}); err != nil {
+		if _, err := pl.Ingest(model.Message{Source: "qq", GroupID: "g1", Text: fmt.Sprintf("消息%d", i), TS: now + int64(i)}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -72,6 +72,10 @@ func (p *Pipeline) Ingest(msg model.Message) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if seq < 0 {
+		// 同一 uid 已入库（协议端重复投递）：直接短路，不再走规则和模型
+		return true, nil
+	}
 	msg.Seq = seq
 	p.mu.Lock()
 	p.rememberLocked(seq, msg)
