@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestAppendAndResume(t *testing.T) {
 	dir := t.TempDir()
@@ -65,5 +69,51 @@ func TestAppendAndResume(t *testing.T) {
 	}
 	if counts["total"] != 3 || counts["immediate"] != 1 || counts["ignored"] != 2 {
 		t.Fatalf("统计不对：%+v", counts)
+	}
+}
+func TestMalformedLinesAreSkipped(t *testing.T) {
+	dir := t.TempDir()
+	msgPath := filepath.Join(dir, "messages.ndjson")
+	// 手写一条损坏行：既不拖垮读取，也不能被当成消息
+	content := "{\"seq\":1,\"source\":\"qq\",\"group_id\":\"g1\",\"text\":\"好的\",\"ts\":100}\n" +
+		"{ 这不是 JSON\n" +
+		"\n" +
+		"{\"seq\":9,\"source\":\"qq\",\"group_id\":\"g1\",\"text\":\"也好\",\"ts\":200}\n"
+	if err := os.WriteFile(msgPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	records, _, err := st.ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("损坏行应被跳过，读到 %d 条", len(records))
+	}
+	// 后续追加必须从最大 seq 之后继续，避免覆盖式冲突
+	seq, err := st.AppendMessage(&Record{GroupID: "g1", Text: "续", TS: 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seq != 10 {
+		t.Fatalf("应从最大 seq 9 之后分配，得到 %d", seq)
+	}
+}
+
+func TestMissingFilesAreTolerated(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if records, _, err := st.ReadAll(); err != nil || len(records) != 0 {
+		t.Fatalf("空目录应读出空数据：%v %d", err, len(records))
+	}
+	if labels, err := st.Labels(); err != nil || len(labels) != 0 {
+		t.Fatalf("labels 空文件应被容忍：%v", err)
 	}
 }

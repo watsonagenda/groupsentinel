@@ -35,7 +35,8 @@ source:
   access_token: ""     # 两边保持一致
 
 rules:
-  group_allowlist: []        # 【必填】只监控这些群号
+  group_allowlist:           # 【必填】只监控这些群号，替换成真实群号
+    - "REPLACE_WITH_GROUP_ID"
   drop_patterns: []          # 命中即记录但不再送模型
     # - "广告|拉票|砍价|拼团"
     # - "^\\[图片\\]$"
@@ -45,10 +46,10 @@ rules:
   sender_whitelist: []
 
 llm:
-  provider: openai_compatible  # off 表示不过模型，全部进日报
-  base_url: https://api.deepseek.com/v1
-  api_key: ""                  # 建议用环境变量注入后自行替换
-  model: deepseek-chat
+  provider: off               # off=先只记录不过模型；换成 openai_compatible 并填下面三项
+  base_url: ""                # 例如 https://api.deepseek.com/v1
+  api_key: ""                 # 建议环境变量注入，不要把真 key 提交到仓库
+  model: ""
   interest_profile: |
     我对以下感兴趣：@我的消息、与截止时间/日期相关的事、突发变更、我能参与的活动、有用的资源。
     我不感兴趣：日常灌水、复读、广告、拉票砍价、与我无关的闲聊。
@@ -59,7 +60,7 @@ llm:
     max_wait_seconds: 20       # 或最多等 N 秒
 
 sink:
-  group_id: ""          # 【必填】唯一目标群，转发只进这里
+  group_id: "REPLACE_WITH_SINK_GROUP"  # 【必填】唯一目标群，替换成真实群号
   dry_run: true         # true 只记日志不发送；改 false 才真正外发
   max_per_hour: 20      # 每小时转发上限
   daily_cap: 200        # 每日转发总量上限

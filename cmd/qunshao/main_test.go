@@ -1,0 +1,35 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/watsonagenda/groupsentinel/internal/config"
+)
+
+// TestInitTemplateLoads 保证 init 生成的模板本身能通过 config 校验：
+// 用户拿到的第一份配置就是可加载的，剩下的只是替换占位符。
+func TestInitTemplateLoads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(template), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("init 模板必须能加载：%v", err)
+	}
+	if !cfg.Sink.DryRun {
+		t.Fatal("模板应默认演练模式")
+	}
+	if len(cfg.Rules.GroupAllowlist) != 1 || cfg.Rules.GroupAllowlist[0] != "REPLACE_WITH_GROUP_ID" {
+		t.Fatalf("模板应带占位群号：%v", cfg.Rules.GroupAllowlist)
+	}
+	if cfg.LLM.Provider != "off" {
+		t.Fatalf("模板默认应为 off，避免用户没填 key 就调模型：%q", cfg.LLM.Provider)
+	}
+	if !strings.Contains(template, "REPLACE_WITH_SINK_GROUP") {
+		t.Fatal("模板应提示替换目标群")
+	}
+}
