@@ -20,7 +20,7 @@ func TestEvaluateOrder(t *testing.T) {
 		{"白名单发送者", model.Message{GroupID: "g1", SenderID: "vip", Text: "限地区"}, "sender_whitelist"},
 		{"黑名单发送者", model.Message{GroupID: "g1", SenderID: "bad", Text: "免费领"}, "sender_blacklist"},
 		{"关注规则", model.Message{GroupID: "g1", SenderID: "s", Text: "今天免费领"}, "keep_pattern"},
-		{"忽略规则", model.Message{GroupID: "g1", SenderID: "s", Text: "仅限部分地区"}, "drop_pattern"},
+		{"忽略规则", model.Message{GroupID: "g1", SenderID: "s", Text: "仅限 限地区 用户可领"}, "drop_pattern"},
 		{"默认送模型", model.Message{GroupID: "g1", SenderID: "s", Text: "今天天气不错"}, "default"},
 	}
 	for _, c := range cases {
