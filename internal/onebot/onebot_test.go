@@ -211,6 +211,82 @@ func TestCallEchoAndGroupName(t *testing.T) {
 	}
 }
 
+// TestReconnectTakesOver 协议端重连后新连接必须接管收发。
+func TestReconnectTakesOver(t *testing.T) {
+	s := New("", "999")
+	s.Log = func(string, ...any) {}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	go func() { _ = s.ListenAndServe("127.0.0.1", port) }()
+	url := fmt.Sprintf("ws://127.0.0.1:%d/", port)
+
+	dial := func() *websocket.Conn {
+		t.Helper()
+		for i := 0; i < 100; i++ {
+			c, _, dialErr := websocket.DefaultDialer.Dial(url, nil)
+			if dialErr == nil {
+				return c
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("连不上服务")
+		return nil
+	}
+	groupMsg := `{"post_type":"message","message_type":"group","self_id":1,"group_id":123,` +
+		`"user_id":456,"message":[{"type":"text","data":{"text":"第一条"}}]}`
+
+	conn1 := dial()
+	if err := conn1.WriteMessage(websocket.TextMessage, []byte(groupMsg)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.Messages:
+	case <-time.After(2 * time.Second):
+		t.Fatal("第一条连接应能收到消息")
+	}
+
+	// 断开旧连接，重连，新连接应完整接管
+	conn1.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if s.connLocked() == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	conn2 := dial()
+	defer conn2.Close()
+
+	replay := `{"post_type":"message","message_type":"group","self_id":1,"group_id":123,` +
+		`"user_id":456,"time":1700000001,"message":[{"type":"text","data":{"text":"重连后"}}]}`
+	if err := conn2.WriteMessage(websocket.TextMessage, []byte(replay)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-s.Messages:
+		if got.Text != "重连后" {
+			t.Fatalf("重连后消息内容不对：%+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("重连后收不到消息")
+	}
+
+	// 发送应走新连接
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_ = s.SendGroupText(context.Background(), "888", "走新连接")
+	}()
+	_ = conn2.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, data, err := conn2.ReadMessage()
+	if err != nil || !strings.Contains(string(data), "走新连接") {
+		t.Fatalf("发送应走新连接：%v %s", err, data)
+	}
+}
+
 func TestTokenRejectedWithoutAuth(t *testing.T) {
 	s := New("secret-token", "999")
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

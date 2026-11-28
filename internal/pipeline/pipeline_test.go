@@ -293,6 +293,41 @@ func TestStatusExtraStatus(t *testing.T) {
 	}
 }
 
+func TestDigestIncludesRateLimitedImportant(t *testing.T) {
+	cfg := &config.Config{
+		LLM:     config.LLM{Batch: config.Batch{MaxSize: 1, MaxWaitSeconds: 0}, MaxExamples: 8},
+		Storage: config.Storage{Path: t.TempDir()},
+	}
+	st, err := store.Open(cfg.Storage.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	engine, err := rules.New([]string{"g1"}, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := &fakeSender{}
+	// MaxPerHour=0：全部重要消息都被限流挡下，一条也发不出去
+	sk := &sink.Sink{GroupID: "g", DryRun: false, MaxPerHour: 0, DailyCap: 0, Sender: fs,
+		Log: func(string, ...any) {}}
+	pl := New(cfg, st, engine, stubClassifier{imp: func(string) int { return 3 }}, sk)
+	now := time.Now().Unix()
+	if _, err := pl.Ingest(model.Message{Source: "qq", GroupID: "g1", Text: "重要但被限流", TS: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pl.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fs.sent) != 0 {
+		t.Fatalf("限额为 0 时不应发出任何消息：%v", fs.sent)
+	}
+	digest := pl.DigestText(24)
+	if !strings.Contains(digest, "重要但被限流") {
+		t.Fatalf("被限流的重要消息必须出现在日报里：\n%s", digest)
+	}
+}
+
 func TestConcurrentIngestFlushLabel(t *testing.T) {
 	// 并发灌入 + 判定 + 标注，race 检测器会抓数据竞争
 	cfg := &config.Config{

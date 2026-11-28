@@ -263,6 +263,8 @@ func (p *Pipeline) DigestText(hours int) string {
 		switch v := bySeq[r.Seq]; {
 		case v.Importance >= 3:
 			counts["immediate"]++
+			// 被限流挡下没转发成功的 3 也必须进日报，否则超限后这些消息就看不见了
+			digest = append(digest, r)
 		case v.Importance == 2:
 			counts["digest"]++
 			digest = append(digest, r)
