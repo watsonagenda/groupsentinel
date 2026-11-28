@@ -1,0 +1,49 @@
+# 群哨 GroupSentinel 配置示例
+
+account:
+  master_qq: "123456789"   # 你的主号 QQ：命令与日报的接收方
+  bot_qq: "987654321"      # 协议端登录的小号，仅作记录
+
+source:
+  host: 0.0.0.0             # OneBot 反向 WS 监听地址
+  port: 8091                # 协议端连这里，例如 ws://<机器IP>:8091
+  access_token: "change-me" # 两边保持一致
+
+rules:
+  group_allowlist:          # 【必填】只监控这些群号
+    - "100200300"
+  drop_patterns:            # 命中即记录但不再送模型
+    - "淘口令|\\$\\(.*\\)\\$"
+    - "限地区|仅限.{0,8}地区|地区专享"
+    - "打卡|助力|拉新|注册领"
+  keep_patterns:            # 命中直接送模型
+    - "免单|漏洞|BUG|神价"
+  sender_blacklist: []
+  sender_whitelist: []
+
+llm:
+  provider: openai_compatible
+  base_url: https://api.deepseek.com/v1
+  api_key: ""               # 用环境变量注入，不要把真key提交到仓库
+  model: deepseek-chat
+  interest_profile: |
+    我对以下感兴趣：真正的漏洞价/免单/BUG车、限时大额通用红包、话费/外卖/出行大额券、群友分享的小道消息。
+    我不感兴趣：每日固定推品、淘口令转链、拉人打卡、仅限部分地区/新用户的活动。
+  max_examples: 8
+  timeout_seconds: 30
+  batch:
+    max_size: 15
+    max_wait_seconds: 20
+
+sink:
+  group_id: "100200301"     # 【必填】唯一目标群，转发只进这里
+  dry_run: true             # true 只记日志不发送；改 false 才真正外发
+  max_per_hour: 20
+  daily_cap: 200
+
+digest:
+  time: "21:00"
+  hours: 24
+
+storage:
+  path: data

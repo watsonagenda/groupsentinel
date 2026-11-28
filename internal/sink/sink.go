@@ -1,0 +1,92 @@
+// Package sink 负责把重要消息转发到唯一指定的目标群。
+//
+// 三道闸：dry_run（缺省开）、每小时上限、每日上限。
+package sink
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/watsonagenda/groupsentinel/internal/llm"
+	"github.com/watsonagenda/groupsentinel/internal/model"
+)
+
+// Sender 是转发出口，底层是 OneBot 连接。
+type Sender interface {
+	SendGroupText(ctx context.Context, group, text string) error
+}
+
+type Sink struct {
+	GroupID    string
+	DryRun     bool
+	MaxPerHour int
+	DailyCap   int
+	Sender     Sender
+	Log        func(string, ...any)
+
+	mu       sync.Mutex
+	window   []time.Time
+	dayStamp string
+	dayCount int
+}
+
+// Forward 转发一条重要消息；触发限流时静默跳过（内容已在库里，进日报仍可见）。
+func (s *Sink) Forward(ctx context.Context, msg model.Message, v llm.Verdict) error {
+	if !s.reserve() {
+		s.Log("触发转发限流，本条留在库里等日报")
+		return nil
+	}
+	if s.DryRun {
+		s.Log("[演练] 将转发到群 %s：%s", s.GroupID, truncate(msg.Text, 60))
+		return nil
+	}
+	return s.Sender.SendGroupText(ctx, s.GroupID, Format(msg, v))
+}
+
+func (s *Sink) reserve() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	day := now.Format("2006-01-02")
+	if s.dayStamp != day {
+		s.dayStamp, s.dayCount = day, 0
+	}
+	cutoff := now.Add(-time.Hour)
+	kept := s.window[:0]
+	for _, t := range s.window {
+		if t.After(cutoff) {
+			kept = append(kept, t)
+		}
+	}
+	s.window = kept
+	if len(s.window) >= s.MaxPerHour || s.dayCount >= s.DailyCap {
+		s.window = kept
+		return false
+	}
+	s.window = append(s.window, now)
+	s.dayCount++
+	return true
+}
+
+// Format 生成转发到目标群的文本。
+func Format(msg model.Message, v llm.Verdict) string {
+	group := msg.GroupName
+	if group == "" {
+		group = msg.GroupID
+	}
+	sender := msg.SenderName
+	if sender == "" {
+		sender = msg.SenderID
+	}
+	return fmt.Sprintf("【群哨】%s / %s\n%s\n理由：%s",
+		group, sender, truncate(msg.Text, 200), v.Reason)
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}

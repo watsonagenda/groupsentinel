@@ -1,0 +1,7 @@
+/qunshao
+/qunshao.exe
+data/
+*.ndjson
+.env
+dist/
+coverage.out
