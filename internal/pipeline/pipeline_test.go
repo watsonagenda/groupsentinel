@@ -120,6 +120,27 @@ func TestPipelineCommands(t *testing.T) {
 	}
 }
 
+func TestRuleCommandWithSpaces(t *testing.T) {
+	pl, _, _ := newTestPipeline(t)
+	reply := pl.HandleCommand("规则 丢弃 拉人头 一起砍")
+	if !strings.Contains(reply, "拉人头 一起砍") {
+		t.Fatalf("带空格的正则应原样保留：%s", reply)
+	}
+	if dropped, _ := pl.Ingest(model.Message{
+		Source: "qq", GroupID: "g1", Text: "兄弟们拉人头 一起砍啊", TS: 9,
+	}); !dropped {
+		t.Fatal("带空格的正则应立即生效")
+	}
+	// 非法正则不应崩溃
+	if reply := pl.HandleCommand("规则 丢弃 ("); !strings.Contains(reply, "无效") {
+		t.Fatalf("非法正则应给出提示：%s", reply)
+	}
+	// 缺少类型
+	if reply := pl.HandleCommand("规则 广告"); !strings.Contains(reply, "用法") {
+		t.Fatalf("缺类型应给出用法：%s", reply)
+	}
+}
+
 func TestPipelineFlushFailureDegrades(t *testing.T) {
 	cfg := &config.Config{
 		LLM:     config.LLM{Batch: config.Batch{MaxSize: 1, MaxWaitSeconds: 0}},

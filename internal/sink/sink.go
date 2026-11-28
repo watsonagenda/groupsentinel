@@ -34,12 +34,13 @@ type Sink struct {
 
 // Forward 转发一条重要消息；触发限流时静默跳过（内容已在库里，进日报仍可见）。
 func (s *Sink) Forward(ctx context.Context, msg model.Message, v llm.Verdict) error {
-	if !s.reserve() {
-		s.Log("触发转发限流，本条留在库里等日报")
+	if s.DryRun {
+		// 演练模式不占用转发配额，否则演练几天会把正式启动后的额度悄悄用掉。
+		s.Log("[演练] 将转发到群 %s：%s", s.GroupID, truncate(msg.Text, 60))
 		return nil
 	}
-	if s.DryRun {
-		s.Log("[演练] 将转发到群 %s：%s", s.GroupID, truncate(msg.Text, 60))
+	if !s.reserve() {
+		s.Log("触发转发限流，本条留在库里等日报")
 		return nil
 	}
 	return s.Sender.SendGroupText(ctx, s.GroupID, Format(msg, v))
@@ -84,9 +85,11 @@ func Format(msg model.Message, v llm.Verdict) string {
 		group, sender, truncate(msg.Text, 200), v.Reason)
 }
 
+// truncate 按 rune 截断，避免把多字节字符切成乱码。
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	r := []rune(s)
+	if len(r) <= n {
 		return s
 	}
-	return s[:n]
+	return string(r[:n])
 }

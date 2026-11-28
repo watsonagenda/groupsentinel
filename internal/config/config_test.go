@@ -32,6 +32,21 @@ func TestLoadMinimalAndDryRunDefault(t *testing.T) {
 	}
 }
 
+func TestExplicitDryRunFalse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	body := "rules:\n  group_allowlist: [\"1\"]\nsink:\n  group_id: \"2\"\n  dry_run: false\nllm:\n  provider: off\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Sink.DryRun {
+		t.Fatal("显式 dry_run: false 必须被保留，不能被缺省值覆盖")
+	}
+}
+
 func TestLoadRejectsUnsafeConfig(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte("sink:\n  group_id: \"2\"\nllm:\n  provider: off\n"), 0o644); err != nil {

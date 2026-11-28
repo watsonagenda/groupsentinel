@@ -96,15 +96,20 @@ func buildUserPrompt(examples []Example, msgs []model.Message) string {
 	return b.String()
 }
 
+var spaceRe = regexp.MustCompile(`\s+`)
+
+// clean 压平空白并按字符截断。截断按 rune 走：既不会把多字节字符切成乱码，
+// 也不会在裁掉空白后按原始长度切片导致越界。
 func clean(text string) string {
-	return strings.TrimSpace(regexp.MustCompile(`\s+`).ReplaceAllString(text, " "))[:min(300, len(text))]
+	return truncateRunes(strings.TrimSpace(spaceRe.ReplaceAllString(text, " ")), 300)
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
 	}
-	return b
+	return string(r[:n])
 }
 
 // ParseVerdicts 解析模型输出；缺失或畸形的条目降级为 2（进日报，不静默丢弃）。
@@ -126,8 +131,8 @@ func ParseVerdicts(raw string, msgs []model.Message) []Verdict {
 		}
 		byID[id] = Verdict{
 			Importance: imp,
-			Category:   toStr(item["category"])[:min(12, len(toStr(item["category"])))],
-			Reason:     toStr(item["reason"])[:min(40, len(toStr(item["reason"])))],
+			Category:   truncateRunes(toStr(item["category"]), 12),
+			Reason:     truncateRunes(toStr(item["reason"]), 40),
 			By:         "llm",
 		}
 	}
@@ -192,7 +197,7 @@ func (c *Client) Classify(ctx context.Context, profile string, examples []Exampl
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("模型返回 %d: %s", resp.StatusCode, truncate(string(body), 200))
+		return nil, fmt.Errorf("模型返回 %d: %s", resp.StatusCode, truncateRunes(string(body), 200))
 	}
 	var parsed struct {
 		Choices []struct {
@@ -208,13 +213,6 @@ func (c *Client) Classify(ctx context.Context, profile string, examples []Exampl
 		return nil, errors.New("模型响应缺少 choices")
 	}
 	return ParseVerdicts(parsed.Choices[0].Message.Content, msgs), nil
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }
 
 // Off 是 provider=off 时的空判定器：不过模型，全部进日报。

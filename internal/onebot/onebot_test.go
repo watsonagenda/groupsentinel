@@ -1,8 +1,16 @@
 package onebot
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestExtractText(t *testing.T) {
@@ -31,5 +39,114 @@ func TestExtractText(t *testing.T) {
 		if got := ExtractText(c.ev); got != c.want {
 			t.Errorf("%s: 得到 %q，期望 %q", c.name, got, c.want)
 		}
+	}
+}
+
+// TestServerRoundTrip 起一个真实服务，用真实 WS 客户端验证：
+// 群消息 -> Messages 通道、主号私聊 -> Commands 通道、服务端 -> 客户端发送、
+// self_id 回声过滤、非主号私聊忽略。
+func TestServerRoundTrip(t *testing.T) {
+	s := New("tok", "999")
+	s.Log = func(string, ...any) {}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	go func() { _ = s.ListenAndServe("127.0.0.1", port) }()
+
+	url := fmt.Sprintf("ws://127.0.0.1:%d/", port)
+	header := http.Header{"Authorization": []string{"Bearer tok"}}
+	var conn *websocket.Conn
+	for i := 0; i < 100; i++ {
+		c, _, dialErr := websocket.DefaultDialer.Dial(url, header)
+		if dialErr == nil {
+			conn = c
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if conn == nil {
+		t.Fatal("连不上反向 WS 服务")
+	}
+	defer conn.Close()
+
+	write := func(payload string) {
+		t.Helper()
+		if err := conn.WriteMessage(websocket.TextMessage, []byte(payload)); err != nil {
+			t.Fatalf("发送失败：%v", err)
+		}
+	}
+
+	write(`{"post_type":"message","message_type":"group","self_id":1,"group_id":123,` +
+		`"user_id":456,"time":1700000000,` +
+		`"message":[{"type":"text","data":{"text":"今晚有维护通知"}}],` +
+		`"sender":{"nickname":"n","card":"群主"}}`)
+	select {
+	case got := <-s.Messages:
+		if got.GroupID != "123" || got.Text != "今晚有维护通知" ||
+			got.SenderName != "群主" || got.TS != 1700000000 {
+			t.Fatalf("群消息解析不对：%+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("没收到群消息")
+	}
+
+	// 自己的回声必须被丢掉
+	write(`{"post_type":"message","message_type":"group","self_id":1,"group_id":123,` +
+		`"user_id":1,"message":[{"type":"text","data":{"text":"回声"}}]}`)
+	select {
+	case got := <-s.Messages:
+		t.Fatalf("self 回声不应上报：%+v", got)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	write(`{"post_type":"message","message_type":"private","self_id":1,"user_id":999,` +
+		`"message":[{"type":"text","data":{"text":"状态"}}]}`)
+	select {
+	case cmd := <-s.Commands:
+		if cmd != "状态" {
+			t.Fatalf("命令不对：%q", cmd)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("没收到命令")
+	}
+
+	// 非主号的私聊不应产生命令
+	write(`{"post_type":"message","message_type":"private","self_id":1,"user_id":123,` +
+		`"message":[{"type":"text","data":{"text":"在吗"}}]}`)
+	select {
+	case cmd := <-s.Commands:
+		t.Fatalf("他人私聊不应上报：%q", cmd)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_ = s.SendGroupText(context.Background(), "777", "【群哨】转发测试")
+	}()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_, data, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("没读到转发帧：%v", err)
+	}
+	var frame struct {
+		Action string `json:"action"`
+		Params struct {
+			GroupID int64 `json:"group_id"`
+			Message []struct {
+				Data struct {
+					Text string `json:"text"`
+				} `json:"data"`
+			} `json:"message"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(data, &frame); err != nil {
+		t.Fatalf("转发帧不是合法 JSON：%v", err)
+	}
+	if frame.Action != "send_group_msg" || frame.Params.GroupID != 777 ||
+		len(frame.Params.Message) == 0 || !strings.Contains(frame.Params.Message[0].Data.Text, "转发测试") {
+		t.Fatalf("转发帧内容不对：%s", data)
 	}
 }

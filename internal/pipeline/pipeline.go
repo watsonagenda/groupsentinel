@@ -163,7 +163,7 @@ func (p *Pipeline) examplesLocked() []llm.Example {
 
 // HandleCommand 处理主号私聊命令，返回回复文本。
 func (p *Pipeline) HandleCommand(text string) string {
-		parts := strings.Fields(text)
+	parts := strings.Fields(text)
 	if len(parts) == 0 {
 		return ""
 	}
@@ -194,23 +194,29 @@ func (p *Pipeline) HandleCommand(text string) string {
 		p.mu.Unlock()
 		return "已记录，谢谢你教我"
 	case "规则":
-		if len(parts) < 3 {
+		// 正则可以带空格，所以按整体 remainder 解析而不是 Fields
+		rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "规则"))
+		kindCN, pattern := rest, ""
+		if sp := strings.SplitN(rest, " ", 2); len(sp) == 2 {
+			kindCN, pattern = sp[0], strings.TrimSpace(sp[1])
+		}
+		if pattern == "" {
 			return "用法：规则 丢弃|关注 <正则>"
 		}
-		if parts[1] != "丢弃" && parts[1] != "关注" {
+		if kindCN != "丢弃" && kindCN != "关注" {
 			return "规则类型只支持：丢弃 / 关注"
 		}
 		kind := "drop"
-		if parts[1] == "关注" {
+		if kindCN == "关注" {
 			kind = "keep"
 		}
-		if err := p.Rules.AddExtra(kind, parts[2]); err != nil {
+		if err := p.Rules.AddExtra(kind, pattern); err != nil {
 			return fmt.Sprintf("规则无效：%v", err)
 		}
-		if err := p.Store.AppendRule(kind, parts[2]); err != nil {
+		if err := p.Store.AppendRule(kind, pattern); err != nil {
 			p.Log("规则持久化失败：%v", err)
 		}
-		return fmt.Sprintf("已%s规则：%s", parts[1], parts[2])
+		return fmt.Sprintf("已%s规则：%s", kindCN, pattern)
 }
 	return helpText()
 }
@@ -262,7 +268,7 @@ func (p *Pipeline) DigestText(hours int) string {
 	if start < 0 {
 		start = 0
 	}
-	lines = append(lines, "本次日报（最多 20 条）：")
+	lines = append(lines, "本次日报（最近 20 条）：")
 	for _, r := range digest[start:] {
 		v := bySeq[r.Seq]
 		sender := r.SenderName
