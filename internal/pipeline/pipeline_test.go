@@ -53,7 +53,7 @@ func newTestPipeline(t *testing.T) (*Pipeline, *fakeSender, stubClassifier) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(st.Close)
+	t.Cleanup(func() { _ = st.Close() })
 	engine, err := rules.New([]string{"g1"}, []string{"限地区"}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func TestPipelineFlushFailureDegrades(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(st.Close)
+	t.Cleanup(func() { _ = st.Close() })
 	engine, err := rules.New([]string{"g1"}, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
