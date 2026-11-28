@@ -206,6 +206,7 @@ func (s *Server) onFrame(data []byte) {
 			SenderName: sender,
 			Text:       text,
 			TS:         ev.Time,
+			Uid: model.UID("qq", ev.GroupID.String(), ev.UserID.String(), ev.Time, text),
 		}:
 		default:
 			s.dropped.Add(1)

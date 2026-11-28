@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"os"
 	"path/filepath"
 	"sync"
@@ -21,6 +22,7 @@ import (
 
 type Record struct {
 	Seq        int64  `json:"seq"`
+	Uid        string `json:"uid"`
 	Source     string `json:"source"`
 	GroupID    string `json:"group_id"`
 	GroupName  string `json:"group_name"`
@@ -56,6 +58,7 @@ type Store struct {
 
 	mu       sync.Mutex
 	seq      int64
+	seen     map[string]bool
 	messages *os.File
 	verdicts *os.File
 	labels   *os.File
@@ -66,9 +69,8 @@ func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	s := &Store{dir: dir}
-	var err error
-	if s.seq, err = lastSeq(filepath.Join(dir, "messages.ndjson")); err != nil {
+	s := &Store{dir: dir, seen: make(map[string]bool)}
+	if err := s.loadExisting(); err != nil {
 		return nil, err
 	}
 	for _, spec := range []struct {
@@ -103,14 +105,43 @@ func (s *Store) Close() error {
 	return firstErr
 }
 
-// AppendMessage 追加一条原始消息，返回分配到的自增 seq。
+// AppendMessage 追加一条原始消息；重复 uid 返回 -1（不重复入库）。
 func (s *Store) AppendMessage(rec *Record) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if rec.Uid == "" {
+		rec.Uid = recordUID(rec)
+	}
+	if s.seen[rec.Uid] {
+		return -1, nil
+	}
 	s.seq++
+	s.seen[rec.Uid] = true
 	rec.Seq = s.seq
 	rec.StoredAt = time.Now().Unix()
 	return s.seq, writeJSONLine(s.messages, rec)
+}
+
+// loadExisting 启动时扫描既有消息，恢复 seq 水位与 uid 去重集合。
+func (s *Store) loadExisting() error {
+	records, err := readJSONLines[Record](filepath.Join(s.dir, "messages.ndjson"))
+	if err != nil {
+		return err
+	}
+	for _, r := range records {
+		if r.Seq > s.seq {
+			s.seq = r.Seq
+		}
+		if r.Uid != "" {
+			s.seen[r.Uid] = true
+		}
+	}
+	return nil
+}
+
+func recordUID(rec *Record) string {
+	return fmt.Sprintf("%s:%s:%s:%d:%d", rec.Source, rec.GroupID, rec.SenderID, rec.TS,
+		crc32.ChecksumIEEE([]byte(rec.Text)))
 }
 
 func (s *Store) AppendVerdict(v Verdict) error {
@@ -178,20 +209,6 @@ func (s *Store) Counts(since int64) (map[string]int, error) {
 		}
 	}
 	return out, nil
-}
-
-func lastSeq(path string) (int64, error) {
-	records, err := readJSONLines[Record](path)
-	if err != nil {
-		return 0, err
-	}
-	var last int64
-	for _, r := range records {
-		if r.Seq > last {
-			last = r.Seq
-		}
-	}
-	return last, nil
 }
 
 func readJSONLines[T any](path string) ([]T, error) {

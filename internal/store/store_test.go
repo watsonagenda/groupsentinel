@@ -136,6 +136,45 @@ func TestVerdictOverwriteOrdering(t *testing.T) {
 	}
 }
 
+func TestUidDedupeSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &Record{Source: "qq", GroupID: "g1", SenderID: "u1", Text: "同一条", TS: 100,
+		Uid: "qq:g1:u1:100:abc"}
+	seq1, err := st.AppendMessage(rec)
+	if err != nil || seq1 <= 0 {
+		t.Fatalf("首次应入库：%d %v", seq1, err)
+	}
+	seq2, err := st.AppendMessage(rec)
+	if err != nil || seq2 != -1 {
+		t.Fatalf("同 uid 第二次应返回 -1：%d %v", seq2, err)
+	}
+	// uid 缺省时按内容兜底计算
+	noUID := &Record{Source: "qq", GroupID: "g1", SenderID: "u1", Text: "兜底", TS: 200}
+	if seq, err := st.AppendMessage(noUID); err != nil || seq <= 0 {
+		t.Fatalf("缺省 uid 应入库：%d %v", seq, err)
+	}
+	if seq, err := st.AppendMessage(&Record{Source: "qq", GroupID: "g1", SenderID: "u1", Text: "兜底", TS: 200}); err != nil || seq != -1 {
+		t.Fatalf("内容相同的重复投递应被去重：%d %v", seq, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 重启后去重集合必须仍然有效（协议端重连重放场景）
+	st2, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	if seq, err := st2.AppendMessage(rec); err != nil || seq != -1 {
+		t.Fatalf("重启后同 uid 仍应被去重：%d %v", seq, err)
+	}
+}
+
 func TestMissingFilesAreTolerated(t *testing.T) {
 	st, err := Open(t.TempDir())
 	if err != nil {

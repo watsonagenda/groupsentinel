@@ -60,6 +60,7 @@ func New(cfg *config.Config, st *store.Store, engine *rules.Engine,
 // Ingest 入库并跑规则；返回 true 表示已被规则丢弃。
 func (p *Pipeline) Ingest(msg model.Message) (bool, error) {
 	rec := &store.Record{
+		Uid:        msg.Uid,
 		Source:     msg.Source,
 		GroupID:    msg.GroupID,
 		GroupName:  msg.GroupName,
