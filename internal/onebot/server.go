@@ -301,6 +301,35 @@ func (s *Server) Dropped() int64 {
 	return s.dropped.Load()
 }
 
+// GroupRef 是群列表里的一项。
+type GroupRef struct {
+	ID   string
+	Name string
+}
+
+// GroupList 拉取登录账号所在的群列表，供 onboarding 时选群号。
+func (s *Server) GroupList(ctx context.Context) ([]GroupRef, error) {
+	raw, err := s.Call(ctx, "get_group_list", map[string]any{}, 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Status string `json:"status"`
+		Data   []struct {
+			GroupID   json.Number `json:"group_id"`
+			GroupName string      `json:"group_name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, err
+	}
+	out := make([]GroupRef, 0, len(resp.Data))
+	for _, g := range resp.Data {
+		out = append(out, GroupRef{ID: g.GroupID.String(), Name: g.GroupName})
+	}
+	return out, nil
+}
+
 // SendGroupText 向指定群发送文本（fire-and-forget，不等 echo）。
 func (s *Server) SendGroupText(ctx context.Context, group, text string) error {
 	conn := s.connLocked()

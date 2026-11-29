@@ -287,6 +287,68 @@ func TestReconnectTakesOver(t *testing.T) {
 	}
 }
 
+// TestGroupListRoundTrip 群列表命令的 echo 往返（onboarding 的关键路径）。
+func TestGroupListRoundTrip(t *testing.T) {
+	s := New("", "999")
+	s.Log = func(string, ...any) {}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	go func() { _ = s.ListenAndServe("127.0.0.1", port) }()
+
+	var conn *websocket.Conn
+	url := fmt.Sprintf("ws://127.0.0.1:%d/", port)
+	for i := 0; i < 100; i++ {
+		c, _, dialErr := websocket.DefaultDialer.Dial(url, nil)
+		if dialErr == nil {
+			conn = c
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if conn == nil {
+		t.Fatal("连不上服务")
+	}
+	defer conn.Close()
+
+	go func() {
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		for {
+			_, req, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			var parsed struct {
+				Action string `json:"action"`
+				Echo   string `json:"echo"`
+			}
+			if json.Unmarshal(req, &parsed) != nil || parsed.Echo == "" {
+				continue
+			}
+			if parsed.Action != "get_group_list" {
+				continue
+			}
+			resp := fmt.Sprintf(`{"status":"ok","retcode":0,"data":[`+
+				`{"group_id":10001,"group_name":"工作一群"},`+
+				`{"group_id":10002,"group_name":"资源二群"}],"echo":%q}`, parsed.Echo)
+			_ = conn.WriteMessage(websocket.TextMessage, []byte(resp))
+			return
+		}
+	}()
+
+	groups, err := s.GroupList(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 2 || groups[0].ID != "10001" || groups[0].Name != "工作一群" ||
+		groups[1].ID != "10002" {
+		t.Fatalf("群列表解析不对：%+v", groups)
+	}
+}
+
 func TestTokenRejectedWithoutAuth(t *testing.T) {
 	s := New("secret-token", "999")
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

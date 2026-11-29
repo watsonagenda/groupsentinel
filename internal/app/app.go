@@ -113,6 +113,22 @@ func consume(ctx context.Context, cfg *config.Config, server *onebot.Server, pl 
 				log.Printf("入库失败：%v", err)
 			}
 		case cmd := <-server.Commands:
+			if strings.HasPrefix(cmd, "群列表") {
+				groups, err := server.GroupList(ctx)
+				reply := "拉取群列表失败：" + err.Error()
+				if err == nil {
+					lines := make([]string, 0, len(groups))
+					for _, g := range groups {
+						lines = append(lines, g.ID+" | "+g.Name)
+					}
+					reply = "账号所在的群（把要监控的群号填进 rules.group_allowlist 后重启）：\n" +
+						strings.Join(lines, "\n")
+				}
+				if err := server.SendPrivateText(ctx, cfg.Account.MasterQQ, reply); err != nil {
+					log.Printf("群列表回复失败：%v", err)
+				}
+				continue
+			}
 			reply := pl.HandleCommand(cmd)
 			if reply == "" {
 				continue
