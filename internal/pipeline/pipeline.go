@@ -32,6 +32,8 @@ type Pipeline struct {
 	// TrainSessionFor 在消息入库前调用：返回当前活跃训练会话 ID（空=常规运行）。
 	// 在入库时打标，Flush 只信这个标记，避免训练样本在会话边界被误转发。
 	TrainSessionFor func(model.Message) string
+	// OnIngest 在一条新消息成功入库后调用（供训练会话计数）。
+	OnIngest func(seq int64)
 
 	mu         sync.Mutex
 	buf        []model.Message
@@ -90,6 +92,9 @@ func (p *Pipeline) Ingest(msg model.Message) (bool, error) {
 	}
 	msg.Seq = seq
 	msg.TrainSession = session
+	if p.OnIngest != nil {
+		p.OnIngest(seq)
+	}
 	p.mu.Lock()
 	p.rememberLocked(seq, msg)
 	d := p.Rules.Evaluate(msg)
