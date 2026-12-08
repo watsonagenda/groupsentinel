@@ -125,6 +125,9 @@ export function renderBoard(container, cards, opts = {}) {
     }
     container.appendChild(board);
     board.addEventListener('keydown', (e) => onKey(e, board));
+    // 初次渲染就把焦点放到选中卡片上，键盘 1–4 / J/K 无需先点击即可用
+    const focused = board.querySelector(`.card[data-seq="${selectedSeq}"]`);
+    if (focused) focused.focus({ preventScroll: true });
   };
 
   const select = (seq) => {
