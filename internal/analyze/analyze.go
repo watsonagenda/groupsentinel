@@ -199,7 +199,7 @@ func (s *Service) run(sessionID, jobID string, samples []Sample) {
 		s.mu.Unlock()
 	}
 
-	profile, _ := s.st.LoadProfile()
+	profile, _, _ := s.st.LoadProfile()
 	if strings.TrimSpace(profile) == "" {
 		profile = s.cfg.LLM.InterestProfile
 	}
