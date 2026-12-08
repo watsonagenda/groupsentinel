@@ -7,7 +7,10 @@ let renderToken = 0;
 
 export async function render(main) {
   const my = ++renderToken;
-  const status = await api.get('/api/v1/analysis');
+  const [status, stats] = await Promise.all([
+    api.get('/api/v1/analysis'),
+    api.get('/api/v1/reviews/stats?hours=0'),
+  ]);
   if (my !== renderToken) return;
   clear(main);
 
@@ -15,6 +18,28 @@ export async function render(main) {
     h('h1', {}, '分析'),
     h('p', { class: 'sub' },
       '模型读你亲手确认过的样本，提炼个人画像和细粒度筛选规则。规则草稿一律停用，启用与否由你逐条决定。')));
+
+  const running = status.job && status.job.status === 'running';
+  main.appendChild(h('section', { class: 'panel' },
+    h('div', { class: 'panel-head' },
+      h('h2', {}, '从你的调整中提炼规则'),
+      h('span', { class: 'sub' }, `已有 ${stats.learnable} 条可学习样本 / 至少 ${stats.min_confirmed} 条`)),
+    h('p', { class: 'sub' },
+      '分析只读你在看板上亲手确认过的样本（一键同意不算）。没有采样会话也可以直接分析。'),
+    h('div', { class: 'row' },
+      h('button', {
+        class: 'btn primary',
+        disabled: running || stats.learnable < stats.min_confirmed,
+        onclick: async () => {
+          try {
+            await api.post('/api/v1/analysis', {});
+            toast('分析已开始');
+            await render(document.getElementById('main'));
+          } catch (e) {
+            toast(e.message, 'error');
+          }
+        },
+      }, running ? '分析进行中…' : '开始分析'))));
 
   if (status.job && status.job.status === 'running') {
     const panel = h('section', { class: 'panel' },
@@ -34,7 +59,7 @@ export async function render(main) {
 
   if (!status.latest) {
     main.appendChild(h('div', { class: 'empty' },
-      '还没有分析结果。先到「采样」页确认足够样本，再点「开始分析」。'));
+      '还没有分析结果。先到「看板」拖动调整卡片，攒够确认样本后再点上面的「开始分析」。'));
     return;
   }
 
