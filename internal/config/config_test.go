@@ -63,3 +63,81 @@ func TestLoadRejectsUnsafeConfig(t *testing.T) {
 		t.Fatal("非法正则必须被拒绝")
 	}
 }
+
+func TestOverridesPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	base := "rules:\n  group_allowlist: [\"1\"]\nsink:\n  group_id: \"2\"\nllm:\n  provider: off\n"
+	if err := os.WriteFile(path, []byte(base), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ovBody := "rules:\n  group_allowlist: [\"10\", \"11\"]\nsink:\n  dry_run: false\n"
+	if err := os.WriteFile(OverridesPathFor(path), []byte(ovBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Rules.GroupAllowlist) != 2 || cfg.Rules.GroupAllowlist[0] != "10" {
+		t.Fatalf("覆盖层应优先于 config.yaml：%v", cfg.Rules.GroupAllowlist)
+	}
+	if cfg.Sink.DryRun {
+		t.Fatal("覆盖层显式 dry_run: false 应生效")
+	}
+}
+
+func TestOverridesAbsentDryRunKeepsTrue(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	base := "rules:\n  group_allowlist: [\"1\"]\nsink:\n  group_id: \"2\"\nllm:\n  provider: off\n"
+	if err := os.WriteFile(path, []byte(base), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 覆盖层只改 LLM，不写 dry_run：默认仍必须是演练模式
+	if _, err := SaveOverrides(path, &Overrides{LLM: &LLMOverride{Provider: strPtr("off")}}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Sink.DryRun {
+		t.Fatal("覆盖层缺 dry_run 时不得变成 false（红线）")
+	}
+}
+
+func TestSaveOverridesRejectsInvalid(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	base := "rules:\n  group_allowlist: [\"1\"]\nsink:\n  group_id: \"2\"\nllm:\n  provider: off\n"
+	if err := os.WriteFile(path, []byte(base), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	empty := []string{}
+	if _, err := SaveOverrides(path, &Overrides{Rules: &RulesOverride{GroupAllowlist: &empty}}); err == nil {
+		t.Fatal("空白名单必须被拒绝")
+	}
+	if _, err := os.Stat(OverridesPathFor(path)); !os.IsNotExist(err) {
+		t.Fatal("校验失败时不得写入覆盖层文件")
+	}
+}
+
+func TestEnvOverridesAPIKey(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	base := "rules:\n  group_allowlist: [\"1\"]\nsink:\n  group_id: \"2\"\nllm:\n  provider: openai_compatible\n  base_url: https://x\n  api_key: file-key\n  model: m\n"
+	if err := os.WriteFile(path, []byte(base), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("QUNSHAO_LLM_API_KEY", "env-key")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LLM.APIKey != "env-key" {
+		t.Fatalf("环境变量应优先于文件：%q", cfg.LLM.APIKey)
+	}
+}
+
+func strPtr(s string) *string { return &s }

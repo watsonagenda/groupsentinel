@@ -25,6 +25,11 @@ func TestExtractText(t *testing.T) {
 			"你好[图片]@",
 		},
 		{
+			"未知段占位",
+			Event{Message: json.RawMessage(`[{"type":"file","data":{"file":"x"}},{"type":"mface","data":{}}]`)},
+			"[文件][mface]",
+		},
+		{
 			"纯文本",
 			Event{Message: json.RawMessage(`"直接文本"`)},
 			"直接文本",
@@ -170,7 +175,7 @@ func TestServerRoundTrip(t *testing.T) {
 
 // TestCallEcho 验证 echo 请求/回执闭环与群名缓存。
 func TestCallEchoAndGroupName(t *testing.T) {
-	s := New("", "999")
+	s := New("tok", "999")
 	s.Log = func(string, ...any) {}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -183,7 +188,7 @@ func TestCallEchoAndGroupName(t *testing.T) {
 	var conn *websocket.Conn
 	url := fmt.Sprintf("ws://127.0.0.1:%d/", port)
 	for i := 0; i < 100; i++ {
-		c, _, dialErr := websocket.DefaultDialer.Dial(url, nil)
+		c, _, dialErr := websocket.DefaultDialer.Dial(url, headerOf("tok"))
 		if dialErr == nil {
 			conn = c
 			break
@@ -230,7 +235,7 @@ func TestCallEchoAndGroupName(t *testing.T) {
 
 // TestReconnectTakesOver 协议端重连后新连接必须接管收发。
 func TestReconnectTakesOver(t *testing.T) {
-	s := New("", "999")
+	s := New("tok", "999")
 	s.OnlyGroup = "888" // 本测试向该群发送
 	s.Log = func(string, ...any) {}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -245,7 +250,7 @@ func TestReconnectTakesOver(t *testing.T) {
 	dial := func() *websocket.Conn {
 		t.Helper()
 		for i := 0; i < 100; i++ {
-			c, _, dialErr := websocket.DefaultDialer.Dial(url, nil)
+			c, _, dialErr := websocket.DefaultDialer.Dial(url, headerOf("tok"))
 			if dialErr == nil {
 				return c
 			}
@@ -307,7 +312,7 @@ func TestReconnectTakesOver(t *testing.T) {
 
 // TestGroupListRoundTrip 群列表命令的 echo 往返（onboarding 的关键路径）。
 func TestGroupListRoundTrip(t *testing.T) {
-	s := New("", "999")
+	s := New("tok", "999")
 	s.Log = func(string, ...any) {}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -320,7 +325,7 @@ func TestGroupListRoundTrip(t *testing.T) {
 	var conn *websocket.Conn
 	url := fmt.Sprintf("ws://127.0.0.1:%d/", port)
 	for i := 0; i < 100; i++ {
-		c, _, dialErr := websocket.DefaultDialer.Dial(url, nil)
+		c, _, dialErr := websocket.DefaultDialer.Dial(url, headerOf("tok"))
 		if dialErr == nil {
 			conn = c
 			break
@@ -440,5 +445,54 @@ func TestSingleDestination(t *testing.T) {
 	s2 := New("", "")
 	if err := s2.SendGroupText(context.Background(), "777", "x"); err == nil {
 		t.Fatal("OnlyGroup 未配置时必须拒绝一切发送")
+	}
+}
+
+// headerOf 构造带 Bearer token 的握手头。
+func headerOf(token string) http.Header {
+	return http.Header{"Authorization": []string{"Bearer " + token}}
+}
+
+// TestEmptyTokenRejectsConnection 空 token 必须拒绝一切连接（防冒充协议端注入）。
+func TestEmptyTokenRejectsConnection(t *testing.T) {
+	s := New("", "999")
+	s.Log = func(string, ...any) {}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	go func() { _ = s.ListenAndServe("127.0.0.1", port) }()
+
+	url := fmt.Sprintf("ws://127.0.0.1:%d/", port)
+	var resp *http.Response
+	for i := 0; i < 100; i++ {
+		_, r, dialErr := websocket.DefaultDialer.Dial(url, nil)
+		if r != nil {
+			resp = r
+			break
+		}
+		_ = dialErr
+		time.Sleep(20 * time.Millisecond)
+	}
+	if resp == nil {
+		t.Fatal("始终没拿到握手响应")
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("空 token 应返回 401，得到 %d", resp.StatusCode)
+	}
+}
+
+// TestMentionedSelf @ 机器人账号的识别（AtMe 属性）。
+func TestMentionedSelf(t *testing.T) {
+	ev := Event{SelfID: json.Number("123")}
+	ev.Message = json.RawMessage(`[{"type":"at","data":{"qq":"123"}},{"type":"text","data":{"text":" 你好"}}]`)
+	if !mentionedSelf(ev) {
+		t.Fatal("应识别出 @机器人")
+	}
+	ev.Message = json.RawMessage(`[{"type":"at","data":{"qq":"456"}}]`)
+	if mentionedSelf(ev) {
+		t.Fatal("别人的 @ 不应识别为 AtMe")
 	}
 }

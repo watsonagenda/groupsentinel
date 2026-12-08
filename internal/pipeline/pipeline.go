@@ -4,6 +4,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,33 +14,33 @@ import (
 	"github.com/watsonagenda/groupsentinel/internal/llm"
 	"github.com/watsonagenda/groupsentinel/internal/model"
 	"github.com/watsonagenda/groupsentinel/internal/rules"
-	"github.com/watsonagenda/groupsentinel/internal/store"
 	"github.com/watsonagenda/groupsentinel/internal/sink"
+	"github.com/watsonagenda/groupsentinel/internal/store"
 )
 
 const recentKeep = 5000
 
-type Label struct {
-	Seq   int64
-	Label string
-	TS    int64
-}
-
 type Pipeline struct {
-	Cfg    *config.Config
-	Store  *store.Store
-	Rules  *rules.Engine
-	LLM    llm.Classifier
-	Sink   *sink.Sink
-	Log    func(string, ...any)
+	Cfg   *config.Config
+	Store *store.Store
+	Rules *rules.Engine
+	LLM   llm.Classifier
+	Sink  *sink.Sink
+	Log   func(string, ...any)
 	// ExtraStatus 允许 app 追加一段运行期状态（如协议端丢弃计数），由 状态 命令展示。
 	ExtraStatus func() string
+	// TrainSessionFor 在消息入库前调用：返回当前活跃训练会话 ID（空=常规运行）。
+	// 在入库时打标，Flush 只信这个标记，避免训练样本在会话边界被误转发。
+	TrainSessionFor func(model.Message) string
 
 	mu         sync.Mutex
 	buf        []model.Message
 	recent     map[int64]model.Message
 	recentList []int64
-	labels     []Label
+	labels     []store.LabelRecord
+	profile    string
+	hints      []string
+	analysisEx []llm.Example
 	lastFlush  time.Time
 }
 
@@ -57,17 +58,27 @@ func New(cfg *config.Config, st *store.Store, engine *rules.Engine,
 	}
 }
 
-// Ingest 入库并跑规则；返回 true 表示已被规则丢弃。
+// Ingest 入库并跑规则；返回 true 表示已被丢弃（群外消息在此直接拦下，不落盘）。
 func (p *Pipeline) Ingest(msg model.Message) (bool, error) {
+	// 白名单是存储门槛：监控列表之外的群消息不入库（红线「只监控群聊」的落点）。
+	if !p.Rules.AllowsGroup(msg.GroupID) {
+		return true, nil
+	}
+	session := ""
+	if p.TrainSessionFor != nil {
+		session = p.TrainSessionFor(msg)
+	}
 	rec := &store.Record{
-		Uid:        msg.Uid,
-		Source:     msg.Source,
-		GroupID:    msg.GroupID,
-		GroupName:  msg.GroupName,
-		SenderID:   msg.SenderID,
-		SenderName: msg.SenderName,
-		Text:       msg.Text,
-		TS:         msg.TS,
+		Uid:          msg.Uid,
+		Source:       msg.Source,
+		GroupID:      msg.GroupID,
+		GroupName:    msg.GroupName,
+		SenderID:     msg.SenderID,
+		SenderName:   msg.SenderName,
+		Text:         msg.Text,
+		AtMe:         msg.AtMe,
+		TrainSession: session,
+		TS:           msg.TS,
 	}
 	seq, err := p.Store.AppendMessage(rec)
 	if err != nil {
@@ -78,18 +89,27 @@ func (p *Pipeline) Ingest(msg model.Message) (bool, error) {
 		return true, nil
 	}
 	msg.Seq = seq
+	msg.TrainSession = session
 	p.mu.Lock()
 	p.rememberLocked(seq, msg)
 	d := p.Rules.Evaluate(msg)
 	if d.Action == "drop" {
 		p.mu.Unlock()
 		return true, p.Store.AppendVerdict(store.Verdict{
-			Seq: seq, Importance: 1, Category: "rule:" + d.Rule, Reason: d.Reason, By: "rule",
+			Seq: seq, Importance: 1, Category: "rule:" + d.Rule, Reason: d.Reason,
+			By: "rule", Mode: modeOf(session),
 		})
 	}
 	p.buf = append(p.buf, msg)
 	p.mu.Unlock()
 	return false, nil
+}
+
+func modeOf(session string) string {
+	if session != "" {
+		return "train"
+	}
+	return ""
 }
 
 func (p *Pipeline) rememberLocked(seq int64, msg model.Message) {
@@ -123,52 +143,229 @@ func (p *Pipeline) Flush(ctx context.Context) error {
 	p.buf = nil
 	p.lastFlush = time.Now()
 	examples := p.examplesLocked()
+	profile := p.profileLocked()
 	p.mu.Unlock()
 	if len(batch) == 0 {
 		return nil
 	}
-	verdicts, err := p.LLM.Classify(ctx, p.Cfg.LLM.InterestProfile, examples, batch)
+	verdicts, err := p.LLM.Classify(ctx, profile, examples, batch)
 	if err != nil {
 		p.Log("模型调用失败，本批降级进日报：%v", err)
 		for _, m := range batch {
-			_ = p.Store.AppendVerdict(store.Verdict{
+			v := store.Verdict{
 				Seq: m.Seq, Importance: 2, Category: "模型异常",
-				Reason: truncate(err.Error(), 40), By: "fallback",
-			})
+				Reason: truncate(err.Error(), 40), By: "fallback", Mode: modeOf(m.TrainSession),
+			}
+			if m.TrainSession != "" {
+				// 训练期：没真正判过的样本进待定，避免"模型没看"被当成"模型建议进日报"
+				v.Uncertain = true
+			}
+			_ = p.Store.AppendVerdict(v)
 		}
 		return err
 	}
 	for i, m := range batch {
 		v := verdicts[i]
+		train := modeOf(m.TrainSession)
+		if train != "" && (v.By == "off" || v.Category == "未判定") {
+			v.Uncertain = true
+		}
+		imp := v.Importance
+		if v.Uncertain && imp != 2 {
+			// 拿不准一律封顶/托底为 2：用户裁决前进待定，绝不自动转发（防重复发送）
+			imp = 2
+		}
 		if err := p.Store.AppendVerdict(store.Verdict{
-			Seq: m.Seq, Importance: v.Importance, Category: v.Category,
-			Reason: v.Reason, By: v.By,
+			Seq: m.Seq, Importance: imp, Category: v.Category,
+			Reason: v.Reason, By: v.By, Mode: train,
+			Uncertain: v.Uncertain, Confidence: v.Confidence,
 		}); err != nil {
 			p.Log("写判定失败 seq=%d: %v", m.Seq, err)
 		}
-		if v.Importance >= 3 {
+		if imp >= 3 && train == "" {
 			if err := p.Sink.Forward(ctx, m, v); err != nil {
 				p.Log("转发失败 seq=%d: %v", m.Seq, err)
 			}
-			}
+		}
 	}
 	return nil
 }
 
+func (p *Pipeline) profileLocked() string {
+	base := p.profile
+	if strings.TrimSpace(base) == "" {
+		base = p.Cfg.LLM.InterestProfile
+	}
+	if len(p.hints) > 0 {
+		base += "\n\n用户确认过的补充规则：\n- " + strings.Join(p.hints, "\n- ")
+	}
+	return base
+}
+
 func (p *Pipeline) examplesLocked() []llm.Example {
 	var out []llm.Example
+	seen := make(map[int64]bool)
 	for i := len(p.labels) - 1; i >= 0 && len(out) < p.Cfg.LLM.MaxExamples; i-- {
 		l := p.labels[i]
+		if seen[l.Seq] {
+			continue
+		}
+		seen[l.Seq] = true
+		if l.ResolvedLane() == "defer" {
+			continue // 「拿不准」不是判定样本，不能拿去教模型
+		}
 		msg, ok := p.recent[l.Seq]
 		if !ok {
 			continue
 		}
-		out = append(out, llm.Example{Text: msg.Text, Label: l.Label})
+		out = append(out, llm.Example{Text: msg.Text, Label: exampleLabel(l), Note: l.Note})
+	}
+	for _, ex := range p.analysisEx {
+		if len(out) >= p.Cfg.LLM.MaxExamples {
+			break
+		}
+		out = append(out, ex)
 	}
 	return out
 }
 
-// HandleCommand 处理主号私聊命令，返回回复文本。
+func exampleLabel(l store.LabelRecord) string {
+	if l.Label != "" {
+		return l.Label
+	}
+	switch l.ResolvedLane() {
+	case "forward":
+		return "重要"
+	case "digest":
+		return "进日报"
+	case "ignore":
+		return "不重要"
+	}
+	return "不重要"
+}
+
+// LoadLabels 恢复启动前的历史标注（few-shot 重启不丢）。
+func (p *Pipeline) LoadLabels(labels []store.LabelRecord) {
+	p.mu.Lock()
+	p.labels = append([]store.LabelRecord(nil), labels...)
+	p.mu.Unlock()
+}
+
+// LoadHistory 恢复最近消息窗口（让历史标注能找回原文）。
+func (p *Pipeline) LoadHistory(records []store.Record) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, r := range records {
+		p.rememberLocked(r.Seq, model.Message{
+			Seq: r.Seq, Source: r.Source, GroupID: r.GroupID, GroupName: r.GroupName,
+			SenderID: r.SenderID, SenderName: r.SenderName, Text: r.Text, AtMe: r.AtMe, TS: r.TS,
+		})
+	}
+}
+
+// AddReview 记录一条人工裁决（命令/WebUI 共用入口）。
+func (p *Pipeline) AddReview(l store.LabelRecord) error {
+	if l.TS == 0 {
+		l.TS = time.Now().Unix()
+	}
+	if err := p.Store.AppendReview(l); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.labels = append(p.labels, l)
+	p.mu.Unlock()
+	return nil
+}
+
+// AddRuleRecord 持久化一条规则并热应用。
+func (p *Pipeline) AddRuleRecord(r store.RuleRecord) error {
+	if r.TS == 0 {
+		r.TS = time.Now().Unix()
+	}
+	if err := p.Store.AppendRuleRecord(r); err != nil {
+		return err
+	}
+	return p.ReloadDynamicRules()
+}
+
+// ReloadDynamicRules 从 store 的规则折叠集重建引擎动态规则与提示词 hint。
+func (p *Pipeline) ReloadDynamicRules() error {
+	cur := p.Store.RulesCurrent()
+	var dyn []rules.DynamicRule
+	var hints []string
+	for _, r := range cur {
+		if r.Disabled {
+			continue
+		}
+		switch r.Kind {
+		case "drop", "keep":
+			if r.Pattern != "" {
+				dyn = append(dyn, rules.DynamicRule{Kind: r.Kind, Pattern: r.Pattern})
+			}
+		case "hint":
+			if h := hintText(r); h != "" {
+				hints = append(hints, h)
+			}
+		}
+	}
+	if err := p.Rules.SetDynamic(dyn); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.hints = hints
+	p.mu.Unlock()
+	return nil
+}
+
+func hintText(r store.RuleRecord) string {
+	var parts []string
+	if r.Title != "" {
+		parts = append(parts, r.Title)
+	}
+	if r.Description != "" {
+		parts = append(parts, r.Description)
+	}
+	if r.Condition != "" {
+		parts = append(parts, "条件："+r.Condition)
+	}
+	if r.Exception != "" {
+		parts = append(parts, "例外："+r.Exception)
+	}
+	return strings.Join(parts, "；")
+}
+
+// SetProfile 热更新个性化画像（接受分析产物时调用）。
+func (p *Pipeline) SetProfile(text string) {
+	p.mu.Lock()
+	p.profile = strings.TrimSpace(text)
+	p.mu.Unlock()
+}
+
+// Profile 返回当前生效画像（含 hint 之外的基础正文）。
+func (p *Pipeline) Profile() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if strings.TrimSpace(p.profile) != "" {
+		return p.profile
+	}
+	return p.Cfg.LLM.InterestProfile
+}
+
+// SetHints 直接设置提示规则（一般由 ReloadDynamicRules 维护）。
+func (p *Pipeline) SetHints(hints []string) {
+	p.mu.Lock()
+	p.hints = append([]string(nil), hints...)
+	p.mu.Unlock()
+}
+
+// SetAnalysisExamples 注入分析提炼的参考例子（排在人工标注之后）。
+func (p *Pipeline) SetAnalysisExamples(ex []llm.Example) {
+	p.mu.Lock()
+	p.analysisEx = append([]llm.Example(nil), ex...)
+	p.mu.Unlock()
+}
+
+// HandleCommand 处理主号在目标群内发送的命令，返回回复文本。
 func (p *Pipeline) HandleCommand(text string) string {
 	parts := strings.Fields(text)
 	if len(parts) == 0 {
@@ -189,16 +386,15 @@ func (p *Pipeline) HandleCommand(text string) string {
 		if err != nil {
 			return "编号得是数字"
 		}
-		label := "不重要"
+		l := store.LabelRecord{Seq: seq, By: "command"}
 		if parts[0] == "重要" {
-			label = "重要"
+			l.Label, l.Lane, l.Importance = "重要", "forward", 3
+		} else {
+			l.Label, l.Lane, l.Importance = "不重要", "ignore", 1
 		}
-		if err := p.Store.AppendLabel(seq, label); err != nil {
+		if err := p.AddReview(l); err != nil {
 			return fmt.Sprintf("记录失败：%v", err)
 		}
-		p.mu.Lock()
-		p.labels = append(p.labels, Label{Seq: seq, Label: label, TS: time.Now().Unix()})
-		p.mu.Unlock()
 		return "已记录，谢谢你教我"
 	case "规则":
 		// 正则可以带空格，所以按整体 remainder 解析而不是 Fields
@@ -217,14 +413,14 @@ func (p *Pipeline) HandleCommand(text string) string {
 		if kindCN == "关注" {
 			kind = "keep"
 		}
-		if err := p.Rules.AddExtra(kind, pattern); err != nil {
+		if _, err := regexp.Compile(pattern); err != nil {
 			return fmt.Sprintf("规则无效：%v", err)
 		}
-		if err := p.Store.AppendRule(kind, pattern); err != nil {
-			p.Log("规则持久化失败：%v", err)
+		if err := p.AddRuleRecord(store.RuleRecord{Kind: kind, Pattern: pattern, Source: "command"}); err != nil {
+			return fmt.Sprintf("规则保存失败：%v", err)
 		}
 		return fmt.Sprintf("已%s规则：%s", kindCN, pattern)
-}
+	}
 	return helpText()
 }
 
@@ -246,25 +442,29 @@ func (p *Pipeline) statusText() string {
 	return text
 }
 
-// DigestText 生成一份日报文本。
+// DigestText 生成一份日报文本（训练数据与拿不准的消息单独分区）。
 func (p *Pipeline) DigestText(hours int) string {
 	since := time.Now().Add(-time.Duration(hours) * time.Hour).Unix()
-	records, bySeq, err := p.Store.ReadAll()
-	if err != nil {
-		return fmt.Sprintf("读取失败：%v", err)
-	}
+	records, bySeq := p.Store.Snapshot()
 	counts := map[string]int{"total": 0, "immediate": 0, "digest": 0, "ignored": 0}
 	var digest []store.Record
+	var uncertain []store.Record
 	for _, r := range records {
 		if r.TS < since {
 			continue
 		}
+		v := bySeq[r.Seq]
+		if v.Mode == "train" {
+			continue // 训练数据不污染生产日报与统计
+		}
 		counts["total"]++
-		switch v := bySeq[r.Seq]; {
+		switch {
 		case v.Importance >= 3:
 			counts["immediate"]++
 			// 被限流挡下没转发成功的 3 也必须进日报，否则超限后这些消息就看不见了
 			digest = append(digest, r)
+		case v.Importance == 2 && v.Uncertain:
+			uncertain = append(uncertain, r)
 		case v.Importance == 2:
 			counts["digest"]++
 			digest = append(digest, r)
@@ -276,8 +476,21 @@ func (p *Pipeline) DigestText(hours int) string {
 		fmt.Sprintf("过去 %d 小时群消息共 %d 条：立即转发 %d / 收入日报 %d / 已忽略 %d",
 			hours, counts["total"], counts["immediate"], counts["digest"], counts["ignored"]),
 	}
+	if len(uncertain) > 0 {
+		lines = append(lines, fmt.Sprintf("拿不准 %d 条（在管理面板「今日」页处理）：", len(uncertain)))
+		n := len(uncertain)
+		if n > 10 {
+			n = 10
+		}
+		for _, r := range uncertain[:n] {
+			lines = append(lines, fmt.Sprintf("· [%d] %s | %s：%s", r.Seq, groupOf(r), senderOf(r), truncate(r.Text, 60)))
+		}
+		if len(uncertain) > n {
+			lines = append(lines, fmt.Sprintf("· 还有 %d 条未列出", len(uncertain)-n))
+		}
+	}
 	if len(digest) == 0 {
-		return strings.Join(append(lines, "本时段没有中等重要度的消息。", "回复「帮助」查看命令"), "\n")
+		return strings.Join(append(lines, "本时段没有中等重要度的消息。", "在目标群发「帮助」查看命令"), "\n")
 	}
 	start := len(digest) - 20
 	if start < 0 {
@@ -286,23 +499,29 @@ func (p *Pipeline) DigestText(hours int) string {
 	lines = append(lines, "本次日报（最近 20 条）：")
 	for _, r := range digest[start:] {
 		v := bySeq[r.Seq]
-		sender := r.SenderName
-		if sender == "" {
-			sender = r.SenderID
-		}
-		group := r.GroupName
-		if group == "" {
-			group = r.GroupID
-		}
 		lines = append(lines, fmt.Sprintf("- [%d] %s | %s：%s（%s）",
-			r.Seq, group, sender, truncate(r.Text, 60), v.Reason))
+			r.Seq, groupOf(r), senderOf(r), truncate(r.Text, 60), v.Reason))
 	}
-	lines = append(lines, "纠正方式：回复「重要 编号」/「垃圾 编号」")
+	lines = append(lines, "纠正方式：在目标群发「重要 编号」/「垃圾 编号」")
 	return strings.Join(lines, "\n")
 }
 
+func groupOf(r store.Record) string {
+	if r.GroupName != "" {
+		return r.GroupName
+	}
+	return r.GroupID
+}
+
+func senderOf(r store.Record) string {
+	if r.SenderName != "" {
+		return r.SenderName
+	}
+	return r.SenderID
+}
+
 func helpText() string {
-	return `可用命令（私聊发给群哨）：
+	return `可用命令（在唯一目标群内由主号发送）：
 状态                最近24小时统计
 日报                立即生成一份日报
 重要 <编号>         该消息判对了（正面样本）

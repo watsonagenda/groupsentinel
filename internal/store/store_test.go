@@ -188,3 +188,97 @@ func TestMissingFilesAreTolerated(t *testing.T) {
 		t.Fatalf("labels 空文件应被容忍：%v", err)
 	}
 }
+
+func TestLabelV2Compat(t *testing.T) {
+	dir := t.TempDir()
+	old := "{\"seq\":1,\"label\":\"重要\",\"ts\":1}\n"
+	if err := os.WriteFile(filepath.Join(dir, "labels.ndjson"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	l := st.LatestLabels()[1]
+	if l.ResolvedImportance() != 3 || l.ResolvedLane() != "forward" {
+		t.Fatalf("旧 label 应映射为重要度 3：%+v", l)
+	}
+	if err := st.AppendReview(LabelRecord{Seq: 1, Lane: "defer", By: "webui"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.LatestLabels()[1].ResolvedLane(); got != "defer" {
+		t.Fatalf("后写的标注应覆盖旧值：%q", got)
+	}
+}
+
+func TestRulesCurrentFold(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.AppendRuleRecord(RuleRecord{ID: "r1", Kind: "hint", Title: "旧"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AppendRuleRecord(RuleRecord{ID: "r1", Kind: "hint", Title: "新"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AppendRuleRecord(RuleRecord{ID: "r2", Kind: "drop", Pattern: "x", Deleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	cur := st.RulesCurrent()
+	if len(cur) != 1 || cur[0].Title != "新" {
+		t.Fatalf("同 ID 应折叠且软删应跳过：%+v", cur)
+	}
+}
+
+func TestMessagesPageAndRange(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for i := 1; i <= 5; i++ {
+		if _, err := st.AppendMessage(&Record{GroupID: "g", Text: string(rune('a' + i)), TS: int64(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := st.MessagesPage(0, 2)
+	if len(page) != 2 || page[0].Seq != 1 || page[1].Seq != 2 {
+		t.Fatalf("分页不对：%+v", page)
+	}
+	next := st.MessagesPage(page[1].Seq, 2)
+	if len(next) != 2 || next[0].Seq != 3 {
+		t.Fatalf("游标分页不对：%+v", next)
+	}
+	inRange := st.MessagesInRange(1, 3)
+	if len(inRange) != 2 {
+		t.Fatalf("区间应为 (1,3] 共 2 条：%+v", inRange)
+	}
+}
+
+func TestTrainSessionAndAnalysisFold(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.SaveTrainSession(TrainSession{ID: "tr1", Status: "collecting", TargetCount: 400}); err != nil {
+		t.Fatal(err)
+	}
+	ts, ok, err := st.LoadTrainSession()
+	if err != nil || !ok || ts.ID != "tr1" {
+		t.Fatalf("会话读写不对：%v %v %+v", err, ok, ts)
+	}
+	if err := st.AppendAnalysis(AnalysisRecord{ID: "an1", CreatedAt: 10, Profile: "v1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AppendAnalysis(AnalysisRecord{ID: "an1", CreatedAt: 10, Profile: "v2", Accepted: true}); err != nil {
+		t.Fatal(err)
+	}
+	latest, ok, err := st.LatestAnalysis()
+	if err != nil || !ok || latest.Profile != "v2" || !latest.Accepted {
+		t.Fatalf("分析折叠不对：%v %v %+v", err, ok, latest)
+	}
+}

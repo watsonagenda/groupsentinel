@@ -415,3 +415,77 @@ type errClassifier struct{}
 func (errClassifier) Classify(_ context.Context, _ string, _ []llm.Example, _ []model.Message) ([]llm.Verdict, error) {
 	return nil, context.DeadlineExceeded
 }
+
+type uncertainClassifier struct{ uncertain bool }
+
+func (u uncertainClassifier) Classify(_ context.Context, _ string, _ []llm.Example, msgs []model.Message) ([]llm.Verdict, error) {
+	out := make([]llm.Verdict, 0, len(msgs))
+	for range msgs {
+		out = append(out, llm.Verdict{Importance: 3, Category: "模糊", Reason: "像广告又像福利", By: "llm", Uncertain: u.uncertain, Confidence: 0.4})
+	}
+	return out, nil
+}
+
+func TestUncertainNeverAutoForward(t *testing.T) {
+	pl, fs, _ := newTestPipeline(t)
+	pl.LLM = uncertainClassifier{uncertain: true}
+	if _, err := pl.Ingest(model.Message{Source: "qq", GroupID: "g1", SenderID: "u1", Text: "说不清", TS: time.Now().Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pl.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fs.sent) != 0 {
+		t.Fatalf("拿不准的消息绝不能自动转发：%v", fs.sent)
+	}
+	vs := pl.Store.VerdictSnapshot()
+	var v store.Verdict
+	for _, x := range vs {
+		v = x
+	}
+	if v.Importance != 2 || !v.Uncertain {
+		t.Fatalf("拿不准应封顶为 2 并标记 uncertain：%+v", v)
+	}
+	digest := pl.DigestText(24)
+	if !strings.Contains(digest, "拿不准") {
+		t.Fatalf("日报应单列拿不准区块：\n%s", digest)
+	}
+}
+
+func TestTrainVerdictsNotForwarded(t *testing.T) {
+	pl, fs, _ := newTestPipeline(t)
+	pl.TrainSessionFor = func(model.Message) string { return "tr_test" }
+	if _, err := pl.Ingest(model.Message{Source: "qq", GroupID: "g1", SenderID: "u1", Text: "漏洞价 训练样本", TS: time.Now().Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pl.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fs.sent) != 0 {
+		t.Fatalf("训练期间的判定绝不能转发：%v", fs.sent)
+	}
+	vs := pl.Store.VerdictSnapshot()
+	for _, v := range vs {
+		if v.Mode != "train" {
+			t.Fatalf("训练样本判定应带 mode=train：%+v", v)
+		}
+	}
+	counts, _ := pl.Store.Counts(0)
+	if counts["total"] != 0 {
+		t.Fatalf("训练数据不应计入生产统计：%+v", counts)
+	}
+}
+
+func TestWhitelistIsStorageGate(t *testing.T) {
+	pl, _, _ := newTestPipeline(t)
+	if dropped, err := pl.Ingest(model.Message{Source: "qq", GroupID: "g2", SenderID: "u9", Text: "群外消息", TS: 9}); err != nil || !dropped {
+		t.Fatalf("白名单外消息应立即丢弃：%v", err)
+	}
+	counts, _ := pl.Store.Counts(0)
+	if counts["total"] != 0 {
+		t.Fatalf("白名单外消息不得入库：%+v", counts)
+	}
+	if _, _, err := pl.Store.ReadAll(); err != nil {
+		t.Fatal(err)
+	}
+}
