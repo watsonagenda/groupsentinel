@@ -38,11 +38,31 @@ type statusResp struct {
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	cfg := s.o.Cfg
-	counts, _ := s.o.Store.Counts(time.Now().Add(-24 * time.Hour).Unix())
+	allow := s.allowSet()
+	since := time.Now().Add(-24 * time.Hour).Unix()
 	records, verdicts := s.o.Store.Snapshot()
 	labels := s.o.Store.LatestLabels()
+	counts := map[string]int{"total": 0, "immediate": 0, "digest": 0, "ignored": 0}
 	pending := 0
 	for _, rec := range records {
+		// 顶栏计数同样只认白名单群：群被移出后，遗留记录不能让
+		// 「待定 N」出现点不开的幽灵计数，24h 统计也要和看板口径一致。
+		if !allow[rec.GroupID] {
+			continue
+		}
+		if rec.TS >= since {
+			if v := verdicts[rec.Seq]; v.Mode != "train" {
+				counts["total"]++
+				switch {
+				case v.Importance >= 3:
+					counts["immediate"]++
+				case v.Importance == 2:
+					counts["digest"]++
+				default:
+					counts["ignored"]++
+				}
+			}
+		}
 		v, hasV := verdicts[rec.Seq]
 		if !hasV || !v.Uncertain || v.Mode == "train" {
 			continue
