@@ -199,7 +199,7 @@ async function reviewView(main, cfg, s, my) {
   };
   renderBoard(box, cards, {
     onMove: move,
-    onAgree: (card) => move(card, card.lane),
+    onAgree: (card) => move(card, card.suggested_lane || card.lane),
     onNote: async (card) => {
       const note = await promptText(
         `给 #${card.seq} 写备注`,
@@ -217,5 +217,5 @@ async function reviewView(main, cfg, s, my) {
   });
 
   main.appendChild(h('p', { class: 'keyhint' },
-    `快捷键：J/K 移动选中 · 1 待定 2 忽略 3 日报 4 立刻转发 · Enter 同意建议 · E 写备注`));
+    `快捷键：J/K 移动选中 · 1 立刻转发 2 日报 3 待定 4 忽略 · Enter 同意建议 · E 写备注`));
 }

@@ -2,14 +2,14 @@
 
 import { api, ApiError } from './api.js';
 import { h, clear } from './dom.js';
-import * as pageToday from './page_today.js';
+import * as pageBoard from './page_board.js';
 import * as pageTrain from './page_train.js';
 import * as pageAnalysis from './page_analysis.js';
 import * as pageRules from './page_rules.js';
 import * as pageSettings from './page_settings.js';
 
 const routes = [
-  { key: 'today', name: '今日', mod: pageToday },
+  { key: 'board', name: '看板', mod: pageBoard },
   { key: 'train', name: '采样', mod: pageTrain },
   { key: 'analysis', name: '分析', mod: pageAnalysis },
   { key: 'rules', name: '机制', mod: pageRules },
@@ -81,7 +81,8 @@ async function pollStatus() {
 async function route() {
   if (!shellReady) return;
   const m = location.hash.match(/^#\/([a-z]+)/);
-  const key = m && routes.some((r) => r.key === m[1]) ? m[1] : 'today';
+  let key = m && routes.some((r) => r.key === m[1]) ? m[1] : 'board';
+  if (key === 'today') key = 'board'; // 旧书签兼容
   for (const el of nav.querySelectorAll('.nav-item')) {
     el.classList.toggle('active', el.dataset.key === key);
   }
@@ -103,7 +104,7 @@ async function boot() {
   // qunshao webui 会打印带 #token=… 的地址，一打开就自动登录
   const tm = location.hash.match(/^#token=(.+)$/);
   if (tm) {
-    history.replaceState(null, '', location.pathname + location.search + '#/today');
+    history.replaceState(null, '', location.pathname + location.search + '#/board');
     try {
       await api.post('/api/v1/auth/login', { token: decodeURIComponent(tm[1]) });
     } catch {

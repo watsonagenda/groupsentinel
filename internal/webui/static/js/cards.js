@@ -1,12 +1,13 @@
 // 四泳道卡片看板：拖拽 + 键盘。纯 DOM，无依赖。
+// 泳道顺序 = 重要度从高到低：立刻转发 / 日报 / 待定 / 忽略（键盘 1–4 与此对应）。
 
 import { h, clear, fmtTime } from './dom.js';
 
 export const LANES = [
-  { key: 'defer', name: '待定', hint: '拿不准 / 还没判定' },
+  { key: 'forward', name: '立刻转发', hint: '很重要，马上发到目标群' },
+  { key: 'digest', name: '日报', hint: '值得看，攒进每天日报' },
+  { key: 'defer', name: '待定', hint: '模型拿不准，等你判断' },
   { key: 'ignore', name: '忽略', hint: '不感兴趣，留底即可' },
-  { key: 'digest', name: '日报', hint: '攒进每天日报' },
-  { key: 'forward', name: '立刻转发', hint: '马上发到唯一目标群' },
 ];
 
 export function laneName(key) {
@@ -14,28 +15,80 @@ export function laneName(key) {
   return lane ? lane.name : key;
 }
 
-function suggestionChip(card) {
-  if (card.state === 'confirmed') return h('span', { class: 'chip ok' }, '已确认');
-  if (card.state === 'pending') return h('span', { class: 'chip muted' }, '模型未判定');
-  if (card.uncertain) return h('span', { class: 'chip warn' }, '拿不准');
-  switch (card.lane) {
-    case 'forward':
-      return h('span', { class: 'chip ok' }, '建议立刻');
-    case 'digest':
-      return h('span', { class: 'chip info' }, '建议日报');
-    case 'ignore':
-      return h('span', { class: 'chip' }, '建议忽略');
-    default:
-      return h('span', { class: 'chip' }, '有建议');
+const AI_LABEL = {
+  forward: ['AI：立刻转发', 'ok'],
+  digest: ['AI：日报', 'info'],
+  ignore: ['AI：忽略', ''],
+  defer: ['AI：拿不准', 'warn'],
+};
+
+function badges(card) {
+  if (card.state === 'pending') {
+    return h('span', { class: 'card-badges' }, h('span', { class: 'chip muted' }, '模型未判定'));
   }
+  const [label, cls] = AI_LABEL[card.suggested_lane] || ['AI 已分类', ''];
+  const box = h('span', { class: 'card-badges' }, h('span', { class: `chip ${cls}` }, label));
+  if (card.state === 'confirmed') {
+    const adjusted = card.suggested_lane && card.suggested_lane !== card.lane;
+    box.appendChild(h('span', { class: `chip ${adjusted ? 'warn' : 'ok'}` }, adjusted ? '已调整' : '已检查'));
+  }
+  return box;
 }
 
 /**
  * 渲染看板。
- * opts: { onMove(card, lane), onAgree(card), onNote(card), selectable(bool) }
+ * opts: { onMove(card, lane), onAgree(card), onNote(card) }
  */
 export function renderBoard(container, cards, opts = {}) {
   let selectedSeq = cards.length ? cards[cards.length - 1].seq : null;
+
+  const cardEl = (card) => {
+    const el = h('article', {
+      class: `card state-${card.state}${card.uncertain ? ' uncertain' : ''}${card.seq === selectedSeq ? ' selected' : ''}`,
+      draggable: 'true',
+      tabindex: '0',
+      dataset: { seq: String(card.seq) },
+      ondragstart: (e) => {
+        e.dataTransfer.setData('text/plain', String(card.seq));
+        e.dataTransfer.effectAllowed = 'move';
+        el.classList.add('dragging');
+      },
+      ondragend: () => el.classList.remove('dragging'),
+      onclick: (e) => {
+        if (e.target.closest('button')) return;
+        select(card.seq);
+      },
+    },
+      h('div', { class: 'card-top' },
+        h('span', { class: 'card-seq' }, `#${card.seq}`),
+        h('span', { class: 'card-time' }, fmtTime(card.ts)),
+        badges(card)),
+      h('div', { class: 'card-text' }, card.text || '（无文本）'),
+      h('div', { class: 'card-meta' },
+        [card.group_name || card.group_id, card.sender_name || card.sender_id,
+          card.category ? `类别：${card.category}` : ''].filter(Boolean).join(' · ')),
+      card.note ? h('div', { class: 'card-note' }, `备注：${card.note}`) : null,
+      h('div', { class: 'card-actions' },
+        card.state === 'suggested' && !card.uncertain && opts.onAgree
+          ? h('button', {
+            class: 'btn small',
+            onclick: (e) => {
+              e.stopPropagation();
+              opts.onAgree(card);
+            },
+          }, '同意 AI')
+          : null,
+        opts.onNote
+          ? h('button', {
+            class: 'btn small ghost',
+            onclick: (e) => {
+              e.stopPropagation();
+              opts.onNote(card);
+            },
+          }, card.note ? '改备注' : '备注')
+          : null));
+    return el;
+  };
 
   const draw = () => {
     clear(container);
@@ -74,53 +127,6 @@ export function renderBoard(container, cards, opts = {}) {
     board.addEventListener('keydown', (e) => onKey(e, board));
   };
 
-  const cardEl = (card) => {
-    const el = h('article', {
-      class: `card state-${card.state}${card.uncertain ? ' uncertain' : ''}${card.seq === selectedSeq ? ' selected' : ''}`,
-      draggable: 'true',
-      tabindex: '0',
-      dataset: { seq: String(card.seq) },
-      ondragstart: (e) => {
-        e.dataTransfer.setData('text/plain', String(card.seq));
-        e.dataTransfer.effectAllowed = 'move';
-        el.classList.add('dragging');
-      },
-      ondragend: () => el.classList.remove('dragging'),
-      onclick: (e) => {
-        if (e.target.closest('button')) return;
-        select(card.seq);
-      },
-    },
-      h('div', { class: 'card-top' },
-        h('span', { class: 'card-seq' }, `#${card.seq}`),
-        h('span', { class: 'card-time' }, fmtTime(card.ts)),
-        suggestionChip(card)),
-      h('div', { class: 'card-text' }, card.text || '（无文本）'),
-      h('div', { class: 'card-meta' },
-        [card.group_name || card.group_id, card.sender_name || card.sender_id].filter(Boolean).join(' · ')),
-      card.note ? h('div', { class: 'card-note' }, `备注：${card.note}`) : null,
-      h('div', { class: 'card-actions' },
-        card.state === 'suggested' && !card.uncertain && opts.onAgree
-          ? h('button', {
-            class: 'btn small',
-            onclick: (e) => {
-              e.stopPropagation();
-              opts.onAgree(card);
-            },
-          }, '同意建议')
-          : null,
-        opts.onNote
-          ? h('button', {
-            class: 'btn small ghost',
-            onclick: (e) => {
-              e.stopPropagation();
-              opts.onNote(card);
-            },
-          }, card.note ? '改备注' : '备注')
-          : null));
-    return el;
-  };
-
   const select = (seq) => {
     selectedSeq = seq;
     for (const el of container.querySelectorAll('.card')) {
@@ -130,10 +136,10 @@ export function renderBoard(container, cards, opts = {}) {
     if (target) target.focus({ preventScroll: true });
   };
 
-  const onKey = (e, board) => {
+  const onKey = (e, boardEl) => {
     const tag = e.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    const els = [...board.querySelectorAll('.card')];
+    const els = [...boardEl.querySelectorAll('.card')];
     if (!els.length) return;
     let idx = els.findIndex((el) => Number(el.dataset.seq) === selectedSeq);
     if (idx < 0) idx = 0;

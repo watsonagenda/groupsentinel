@@ -141,6 +141,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/reviews", s.api(s.handleReview))
 	mux.HandleFunc("POST /api/v1/reviews/batch", s.api(s.handleReviewBatch))
 	mux.HandleFunc("POST /api/v1/reviews/confirm-auto", s.api(s.handleConfirmAuto))
+	mux.HandleFunc("GET /api/v1/reviews/stats", s.api(s.handleReviewStats))
 
 	// 分析
 	mux.HandleFunc("GET /api/v1/analysis", s.api(s.handleAnalysisStatus))
