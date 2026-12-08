@@ -29,7 +29,7 @@ import (
 )
 
 // version 是管理面板展示的版本号；发版时随 tag 更新。
-const version = "0.2.4"
+const version = "0.2.5"
 
 // Run 启动常驻服务，阻塞到收到中断信号。
 func Run(cfgPath string) error { return run(cfgPath, false) }
