@@ -326,29 +326,9 @@ func (s *Server) handleGroups(w http.ResponseWriter, r *http.Request) {
 	for _, id := range cfg.Rules.GroupAllowlist {
 		allow = append(allow, GroupRef{ID: id, Name: names[id]})
 	}
-	var available []GroupRef
-	availableErr := ""
-	connected := true
-	if s.o.Connected != nil {
-		connected = s.o.Connected()
-	}
-	if s.o.Groups != nil && connected {
-		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
-		gs, err := s.o.Groups.GroupList(ctx)
-		cancel()
-		if err != nil {
-			availableErr = err.Error()
-		} else {
-			available = gs
-		}
-	} else if !connected {
-		availableErr = "协议端未连接，无法拉取账号所在群列表"
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"allow":           allow,
-		"available":       available,
-		"available_error": availableErr,
-	})
+	// 只返回监控白名单本身。面板不再提供「列出账号所在全部群」的能力——
+	// 群哨是定向监测，界面上不该出现与监控无关的群（哪怕只是展示）。
+	writeJSON(w, http.StatusOK, map[string]any{"groups": allow})
 }
 
 // ---------- 日报预览 ----------

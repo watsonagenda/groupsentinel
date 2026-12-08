@@ -80,9 +80,13 @@ func (s *Server) handleReviewStats(w http.ResponseWriter, r *http.Request) {
 		MinConfirmed:    s.o.Cfg.Train.MinConfirmed,
 	}
 
+	allow := s.allowSet()
 	var scoped []store.Record
 	for _, rec := range records {
 		if rec.TrainSession != "" {
+			continue
+		}
+		if !allow[rec.GroupID] {
 			continue
 		}
 		if cutoff > 0 && rec.TS < cutoff {

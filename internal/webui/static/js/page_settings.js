@@ -18,50 +18,14 @@ export async function render(main) {
   const perHour = h('input', { class: 'input', type: 'number', min: '1', max: '1000', value: String(cfg.max_per_hour) });
   const dailyCap = h('input', { class: 'input', type: 'number', min: '1', max: '5000', value: String(cfg.daily_cap) });
 
-  const groupPicker = h('div', { class: 'groups-picker' });
-  const pickerBox = h('div', {});
+  const currentGroups = h('div', { class: 'groups-picker' }, h('span', { class: 'sub' }, '加载中…'));
 
   const monitorPanel = h('section', { class: 'panel' },
     h('h2', {}, '监控群与转发目标'),
-    h('p', { class: 'sub' }, '群哨只监控这些群的群聊消息，且只会转发到唯一一个目标群。'),
-    h('div', { class: 'field' }, h('label', {}, '监控群列表（每行一个群号）'), allow),
-    pickerBox,
-    h('div', { class: 'row' },
-      h('button', {
-        class: 'btn ghost',
-        onclick: async () => {
-          clear(groupPicker);
-          pickerBox.appendChild(groupPicker);
-          try {
-            const data = await api.get('/api/v1/groups');
-            if (data.available_error) {
-              groupPicker.appendChild(h('span', { class: 'sub' }, data.available_error));
-              return;
-            }
-            if (!data.available || !data.available.length) {
-              groupPicker.appendChild(h('span', { class: 'sub' }, '（没有可展示的群）'));
-              return;
-            }
-            for (const g of data.available) {
-              groupPicker.appendChild(h('label', { class: 'check' },
-                h('input', {
-                  type: 'checkbox',
-                  checked: (cfg.allow_groups || []).includes(g.id),
-                  onchange: (e) => {
-                    const lines = allow.value.split('\n').map((s) => s.trim()).filter(Boolean);
-                    const set = new Set(lines);
-                    if (e.target.checked) set.add(g.id);
-                    else set.delete(g.id);
-                    allow.value = [...set].join('\n');
-                  },
-                }),
-                `${g.name || '（无名）'} · ${g.id}`));
-            }
-          } catch (e) {
-            groupPicker.appendChild(h('span', { class: 'sub' }, e.message));
-          }
-        },
-      }, '从协议端拉取账号所在群')),
+    h('p', { class: 'sub' },
+      '定向监测：群哨只监控下面列出的群，且只转发到唯一一个目标群。面板不会拉取你账号所在的全部群列表。'),
+    currentGroups,
+    h('div', { class: 'field' }, h('label', {}, '监控群号（每行一个；要新增监控群，把群号加一行）'), allow),
     h('div', { class: 'field' }, h('label', {}, '唯一目标群号'), sink),
     h('label', { class: 'check' }, dry, '演练模式（dry_run）：判定只记录，不真正发到目标群'),
     h('div', { class: 'grid-2' },
@@ -131,6 +95,25 @@ export async function render(main) {
   }, '保存设置');
 
   main.appendChild(monitorPanel);
+
+  // 只展示当前监控群的群名（服务端只返回白名单本身，定向监测）
+  (async () => {
+    try {
+      const data = await api.get('/api/v1/groups');
+      const gs = data.groups || [];
+      clear(currentGroups);
+      if (!gs.length) {
+        currentGroups.appendChild(h('span', { class: 'sub' }, '（当前没有监控任何群）'));
+        return;
+      }
+      for (const g of gs) {
+        currentGroups.appendChild(h('span', { class: 'chip ok' }, `${g.name || '群名未知'} · ${g.id}`));
+      }
+    } catch (e) {
+      clear(currentGroups);
+      currentGroups.appendChild(h('span', { class: 'sub' }, `群名暂时取不到（不影响编辑）：${e.message}`));
+    }
+  })();
   main.appendChild(trainPanel);
   main.appendChild(llmPanel);
   main.appendChild(h('section', { class: 'panel' }, h('div', { class: 'row' }, saveBtn), noticeBox));
