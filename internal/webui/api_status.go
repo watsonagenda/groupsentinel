@@ -9,7 +9,14 @@ import (
 	"time"
 
 	"github.com/watsonagenda/groupsentinel/internal/config"
+	"github.com/watsonagenda/groupsentinel/internal/store"
 )
+
+// trainView 是训练会话与其收集进度的展示视图。
+type trainView struct {
+	Session   *store.TrainSession `json:"session,omitempty"`
+	Collected int                 `json:"collected"`
+}
 
 type statusResp struct {
 	Version         string         `json:"version"`
