@@ -54,6 +54,7 @@ func Run(cfgPath string) error {
 	}
 
 	server := onebot.New(cfg.Source.AccessToken, cfg.Account.MasterQQ)
+	server.OnlyGroup = cfg.Sink.GroupID // 单目的地硬约束：所有外发只允许进入这个群
 	server.Log = log.Printf
 
 	sk := &sink.Sink{
@@ -124,19 +125,27 @@ func consume(ctx context.Context, cfg *config.Config, server *onebot.Server, pl 
 					reply = "账号所在的群（把要监控的群号填进 rules.group_allowlist 后重启）：\n" +
 						strings.Join(lines, "\n")
 				}
-				if err := server.SendPrivateText(ctx, cfg.Account.MasterQQ, reply); err != nil {
-					log.Printf("群列表回复失败：%v", err)
-				}
+				sendToSink(ctx, cfg, server, reply)
 				continue
 			}
 			reply := pl.HandleCommand(cmd)
 			if reply == "" {
 				continue
 			}
-			if err := server.SendPrivateText(ctx, cfg.Account.MasterQQ, reply); err != nil {
-				log.Printf("命令回复失败：%v", err)
-			}
+			sendToSink(ctx, cfg, server, reply)
 		}
+	}
+}
+
+// sendToSink 把命令回复/日报等运营文本发到唯一目标群；演练模式只写日志。
+// 红线：群哨没有任何私聊出口，所有外发都经过 SendGroupText 的单群校验。
+func sendToSink(ctx context.Context, cfg *config.Config, server *onebot.Server, text string) {
+	if cfg.Sink.DryRun {
+		log.Printf("[演练] 本应发往群 %s：%s", cfg.Sink.GroupID, text)
+		return
+	}
+	if err := server.SendGroupText(ctx, cfg.Sink.GroupID, text); err != nil {
+		log.Printf("发送到目标群失败：%v", err)
 	}
 }
 
@@ -173,9 +182,7 @@ func digestLoop(ctx context.Context, cfg *config.Config, pl *pipeline.Pipeline, 
 		if shouldFireDigest(now, hour, minute, lastDay) {
 			lastDay = stamp
 			text := pl.DigestText(cfg.Digest.Hours)
-			if err := server.SendPrivateText(ctx, cfg.Account.MasterQQ, "【群哨日报】\n"+text); err != nil {
-				log.Printf("日报推送失败：%v", err)
-			}
+			sendToSink(ctx, cfg, server, "【群哨日报】\n"+text)
 		}
 	}
 }
