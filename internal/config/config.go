@@ -3,14 +3,17 @@
 // 设计约束（安全模型的一部分）：
 //   - rules.group_allowlist 非空：只监控显式列出的群；
 //   - sink.group_id 非空：转发只进入唯一指定的目标群；
-//   - sink.dry_run 缺省为 true：必须显式写 false 才真正外发。
+//   - sink.dry_run 缺省为 true：必须显式写 false 才真正外发；
+//   - source.access_token 在非回环监听时必须设置：否则任何人都能冒充协议端注入消息。
 package config
 
 import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -24,6 +27,8 @@ type Config struct {
 	Sink    Sink    `yaml:"sink"`
 	Digest  Digest  `yaml:"digest"`
 	Storage Storage `yaml:"storage"`
+	WebUI   WebUI   `yaml:"webui"`
+	Train   Train   `yaml:"train"`
 }
 
 type Digest struct {
@@ -51,14 +56,16 @@ type Rules struct {
 }
 
 type LLM struct {
-	Provider        string  `yaml:"provider"` // openai_compatible / off
-	BaseURL         string  `yaml:"base_url"`
-	APIKey          string  `yaml:"api_key"`
-	Model           string  `yaml:"model"`
-	InterestProfile string  `yaml:"interest_profile"`
-	MaxExamples     int     `yaml:"max_examples"`
-	TimeoutSeconds  int     `yaml:"timeout_seconds"`
-	Batch           Batch   `yaml:"batch"`
+	Provider               string  `yaml:"provider"` // openai_compatible / off
+	BaseURL                string  `yaml:"base_url"`
+	APIKey                 string  `yaml:"api_key"`
+	Model                  string  `yaml:"model"`
+	InterestProfile        string  `yaml:"interest_profile"`
+	MaxExamples            int     `yaml:"max_examples"`
+	TimeoutSeconds         int     `yaml:"timeout_seconds"`
+	AnalysisTimeoutSeconds int     `yaml:"analysis_timeout_seconds"`
+	AnalyzeMaxCards        int     `yaml:"analyze_max_cards"`
+	Batch                  Batch   `yaml:"batch"`
 }
 
 type Batch struct {
@@ -67,8 +74,8 @@ type Batch struct {
 }
 
 type Sink struct {
-	GroupID    string `yaml:"group_id"`   // 唯一目标群，转发只进这里
-	DryRun     bool   `yaml:"dry_run"`    // 演练模式：只记日志不发送
+	GroupID    string `yaml:"group_id"`    // 唯一目标群，转发只进这里
+	DryRun     bool   `yaml:"dry_run"`     // 演练模式：只记日志不发送
 	MaxPerHour int    `yaml:"max_per_hour"` // 目标群每小时转发上限
 	DailyCap   int    `yaml:"daily_cap"`    // 每日转发总量上限
 }
@@ -84,29 +91,260 @@ func (s *Sink) UnmarshalYAML(value *yaml.Node) error {
 	return nil
 }
 
+type WebUI struct {
+	Enabled     *bool  `yaml:"enabled"` // 缺省启用
+	Host        string `yaml:"host"`
+	Port        int    `yaml:"port"`
+	AllowRemote bool   `yaml:"allow_remote"`
+	SessionDays int    `yaml:"session_days"`
+}
+
+// WebUIEnabled 报告管理面板是否启用（缺省开）。
+func (c *Config) WebUIEnabled() bool {
+	return c.WebUI.Enabled == nil || *c.WebUI.Enabled
+}
+
+// Train 是采样训练模式的默认参数。
+type Train struct {
+	TargetCount  int `yaml:"target_count"`  // 采样条数（到量即停）
+	TargetHours  int `yaml:"target_hours"`  // 采样时长（与条数先到为准）
+	MaxCount     int `yaml:"max_count"`     // 条数硬上限
+	MinConfirmed int `yaml:"min_confirmed"` // 允许分析的最少人工确认数
+}
+
 type Storage struct {
 	Path string `yaml:"path"` // 数据目录（append-only 日志）
 }
 
+// Overrides 是 WebUI 管理的配置覆盖层（config.overrides.yaml）。
+// 全部字段用指针：文件里没写的键表示"不改"，与 dry_run 等零值语义天然兼容。
+// 覆盖层优先于 config.yaml，环境变量再优先于两者。
+type Overrides struct {
+	Rules  *RulesOverride  `yaml:"rules,omitempty"`
+	LLM    *LLMOverride    `yaml:"llm,omitempty"`
+	Sink   *SinkOverride   `yaml:"sink,omitempty"`
+	Train  *TrainOverride  `yaml:"train,omitempty"`
+	WebUI  *WebUIOverride  `yaml:"webui,omitempty"`
+	Digest *DigestOverride `yaml:"digest,omitempty"`
+}
+
+type RulesOverride struct {
+	GroupAllowlist  *[]string `yaml:"group_allowlist,omitempty"`
+	DropPatterns    *[]string `yaml:"drop_patterns,omitempty"`
+	KeepPatterns    *[]string `yaml:"keep_patterns,omitempty"`
+	SenderBlacklist *[]string `yaml:"sender_blacklist,omitempty"`
+	SenderWhitelist *[]string `yaml:"sender_whitelist,omitempty"`
+}
+
+type LLMOverride struct {
+	Provider               *string `yaml:"provider,omitempty"`
+	BaseURL                *string `yaml:"base_url,omitempty"`
+	APIKey                 *string `yaml:"api_key,omitempty"`
+	Model                  *string `yaml:"model,omitempty"`
+	InterestProfile        *string `yaml:"interest_profile,omitempty"`
+	MaxExamples            *int    `yaml:"max_examples,omitempty"`
+	TimeoutSeconds         *int    `yaml:"timeout_seconds,omitempty"`
+	AnalysisTimeoutSeconds *int    `yaml:"analysis_timeout_seconds,omitempty"`
+	AnalyzeMaxCards        *int    `yaml:"analyze_max_cards,omitempty"`
+}
+
+type SinkOverride struct {
+	GroupID    *string `yaml:"group_id,omitempty"`
+	DryRun     *bool   `yaml:"dry_run,omitempty"` // 指针！缺键绝不等于 false
+	MaxPerHour *int    `yaml:"max_per_hour,omitempty"`
+	DailyCap   *int    `yaml:"daily_cap,omitempty"`
+}
+
+type TrainOverride struct {
+	TargetCount  *int `yaml:"target_count,omitempty"`
+	TargetHours  *int `yaml:"target_hours,omitempty"`
+	MaxCount     *int `yaml:"max_count,omitempty"`
+	MinConfirmed *int `yaml:"min_confirmed,omitempty"`
+}
+
+type WebUIOverride struct {
+	Enabled     *bool   `yaml:"enabled,omitempty"`
+	Host        *string `yaml:"host,omitempty"`
+	Port        *int    `yaml:"port,omitempty"`
+	AllowRemote *bool   `yaml:"allow_remote,omitempty"`
+	SessionDays *int    `yaml:"session_days,omitempty"`
+}
+
+type DigestOverride struct {
+	Time  *string `yaml:"time,omitempty"`
+	Hours *int    `yaml:"hours,omitempty"`
+}
+
+func (o *Overrides) applyTo(c *Config) {
+	if o == nil {
+		return
+	}
+	if r := o.Rules; r != nil {
+		if r.GroupAllowlist != nil {
+			c.Rules.GroupAllowlist = *r.GroupAllowlist
+		}
+		if r.DropPatterns != nil {
+			c.Rules.DropPatterns = *r.DropPatterns
+		}
+		if r.KeepPatterns != nil {
+			c.Rules.KeepPatterns = *r.KeepPatterns
+		}
+		if r.SenderBlacklist != nil {
+			c.Rules.SenderBlacklist = *r.SenderBlacklist
+		}
+		if r.SenderWhitelist != nil {
+			c.Rules.SenderWhitelist = *r.SenderWhitelist
+		}
+	}
+	if l := o.LLM; l != nil {
+		if l.Provider != nil {
+			c.LLM.Provider = *l.Provider
+		}
+		if l.BaseURL != nil {
+			c.LLM.BaseURL = *l.BaseURL
+		}
+		if l.APIKey != nil {
+			c.LLM.APIKey = *l.APIKey
+		}
+		if l.Model != nil {
+			c.LLM.Model = *l.Model
+		}
+		if l.InterestProfile != nil {
+			c.LLM.InterestProfile = *l.InterestProfile
+		}
+		if l.MaxExamples != nil {
+			c.LLM.MaxExamples = *l.MaxExamples
+		}
+		if l.TimeoutSeconds != nil {
+			c.LLM.TimeoutSeconds = *l.TimeoutSeconds
+		}
+		if l.AnalysisTimeoutSeconds != nil {
+			c.LLM.AnalysisTimeoutSeconds = *l.AnalysisTimeoutSeconds
+		}
+		if l.AnalyzeMaxCards != nil {
+			c.LLM.AnalyzeMaxCards = *l.AnalyzeMaxCards
+		}
+	}
+	if s := o.Sink; s != nil {
+		if s.GroupID != nil {
+			c.Sink.GroupID = *s.GroupID
+		}
+		if s.DryRun != nil {
+			c.Sink.DryRun = *s.DryRun
+		}
+		if s.MaxPerHour != nil {
+			c.Sink.MaxPerHour = *s.MaxPerHour
+		}
+		if s.DailyCap != nil {
+			c.Sink.DailyCap = *s.DailyCap
+		}
+	}
+	if t := o.Train; t != nil {
+		if t.TargetCount != nil {
+			c.Train.TargetCount = *t.TargetCount
+		}
+		if t.TargetHours != nil {
+			c.Train.TargetHours = *t.TargetHours
+		}
+		if t.MaxCount != nil {
+			c.Train.MaxCount = *t.MaxCount
+		}
+		if t.MinConfirmed != nil {
+			c.Train.MinConfirmed = *t.MinConfirmed
+		}
+	}
+	if w := o.WebUI; w != nil {
+		if w.Enabled != nil {
+			c.WebUI.Enabled = w.Enabled
+		}
+		if w.Host != nil {
+			c.WebUI.Host = *w.Host
+		}
+		if w.Port != nil {
+			c.WebUI.Port = *w.Port
+		}
+		if w.AllowRemote != nil {
+			c.WebUI.AllowRemote = *w.AllowRemote
+		}
+		if w.SessionDays != nil {
+			c.WebUI.SessionDays = *w.SessionDays
+		}
+	}
+	if d := o.Digest; d != nil {
+		if d.Time != nil {
+			c.Digest.Time = *d.Time
+		}
+		if d.Hours != nil {
+			c.Digest.Hours = *d.Hours
+		}
+	}
+}
+
 func Load(path string) (*Config, error) {
+	cfg, _, err := load(path, false)
+	return cfg, err
+}
+
+// LoadForSetup 供首次配置（qunshao webui）使用：宽松校验，返回尚缺的配置项。
+func LoadForSetup(path string) (*Config, []string, error) {
+	return load(path, true)
+}
+
+func load(path string, setup bool) (*Config, []string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cfg := &Config{}
 	if err := yaml.Unmarshal(data, cfg); err != nil {
-		return nil, fmt.Errorf("解析配置 %s: %w", path, err)
+		return nil, nil, fmt.Errorf("解析配置 %s: %w", path, err)
 	}
+	ov, err := LoadOverrides(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	ov.applyTo(cfg)
 	cfg.applyDefaults()
-	if err := cfg.Validate(); err != nil {
-		return nil, err
+	applyEnv(cfg)
+	if setup {
+		return cfg, cfg.missingForSetup(), nil
 	}
-	return cfg, nil
+	if err := cfg.Validate(); err != nil {
+		return nil, nil, err
+	}
+	return cfg, nil, nil
+}
+
+// MissingForSetup 列出首次配置还需要填写的项（供面板展示）。
+func (c *Config) MissingForSetup() []string { return c.missingForSetup() }
+
+func (c *Config) missingForSetup() []string {
+	var out []string
+	if len(c.Rules.GroupAllowlist) == 0 || (len(c.Rules.GroupAllowlist) == 1 && strings.HasPrefix(c.Rules.GroupAllowlist[0], "REPLACE_")) {
+		out = append(out, "rules.group_allowlist：要监控哪些群")
+	}
+	if c.Sink.GroupID == "" || strings.HasPrefix(c.Sink.GroupID, "REPLACE_") {
+		out = append(out, "sink.group_id：唯一的目标群")
+	}
+	if c.LLM.Provider != "off" && (c.LLM.BaseURL == "" || c.LLM.APIKey == "" || c.LLM.Model == "") {
+		out = append(out, "llm：分类模型配置（base_url / api_key / model）")
+	}
+	return out
+}
+
+// applyEnv 用环境变量注入密钥（优先于文件，避免密钥落盘）。
+func applyEnv(c *Config) {
+	if v := strings.TrimSpace(os.Getenv("QUNSHAO_LLM_API_KEY")); v != "" {
+		c.LLM.APIKey = v
+	}
+	if v := strings.TrimSpace(os.Getenv("QUNSHAO_SOURCE_ACCESS_TOKEN")); v != "" {
+		c.Source.AccessToken = v
+	}
 }
 
 func (c *Config) applyDefaults() {
 	if c.Source.Host == "" {
-		c.Source.Host = "0.0.0.0"
+		c.Source.Host = "127.0.0.1"
 	}
 	if c.Source.Port == 0 {
 		c.Source.Port = 8091
@@ -119,6 +357,12 @@ func (c *Config) applyDefaults() {
 	}
 	if c.LLM.TimeoutSeconds == 0 {
 		c.LLM.TimeoutSeconds = 30
+	}
+	if c.LLM.AnalysisTimeoutSeconds == 0 {
+		c.LLM.AnalysisTimeoutSeconds = 120
+	}
+	if c.LLM.AnalyzeMaxCards == 0 {
+		c.LLM.AnalyzeMaxCards = 200
 	}
 	if c.LLM.Batch.MaxSize == 0 {
 		c.LLM.Batch.MaxSize = 15
@@ -141,6 +385,27 @@ func (c *Config) applyDefaults() {
 	if c.Digest.Hours <= 0 {
 		c.Digest.Hours = 24
 	}
+	if c.WebUI.Host == "" {
+		c.WebUI.Host = "127.0.0.1"
+	}
+	if c.WebUI.Port == 0 {
+		c.WebUI.Port = 8092
+	}
+	if c.WebUI.SessionDays == 0 {
+		c.WebUI.SessionDays = 7
+	}
+	if c.Train.TargetCount == 0 {
+		c.Train.TargetCount = 400
+	}
+	if c.Train.TargetHours == 0 {
+		c.Train.TargetHours = 168
+	}
+	if c.Train.MaxCount == 0 {
+		c.Train.MaxCount = 1000
+	}
+	if c.Train.MinConfirmed == 0 {
+		c.Train.MinConfirmed = 30
+	}
 }
 
 func (c *Config) Validate() error {
@@ -160,7 +425,28 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("规则正则无效 %q: %w", p, err)
 		}
 	}
+	if c.Source.AccessToken == "" && !isLoopbackHost(c.Source.Host) {
+		return errors.New("source.access_token 不能为空：OneBot 监听非回环地址时必须设置 token，否则任何人都能冒充协议端注入消息")
+	}
+	if c.WebUI.Port < 0 || c.WebUI.Port > 65535 {
+		return fmt.Errorf("webui.port 无效：%d", c.WebUI.Port)
+	}
+	if !isLoopbackHost(c.WebUI.Host) && !c.WebUI.AllowRemote {
+		return errors.New("webui.host 不是回环地址：如确需局域网访问管理面板，请显式设置 webui.allow_remote: true，并自行承担未加密传输的风险")
+	}
+	if c.Train.TargetCount > c.Train.MaxCount {
+		return fmt.Errorf("train.target_count (%d) 超过 train.max_count (%d)", c.Train.TargetCount, c.Train.MaxCount)
+	}
 	return nil
+}
+
+func isLoopbackHost(h string) bool {
+	h = strings.ToLower(strings.TrimSpace(h))
+	switch h {
+	case "", "127.0.0.1", "localhost", "::1", "[::1]":
+		return true
+	}
+	return false
 }
 
 func (c *Config) BatchTimeout() time.Duration {
@@ -169,4 +455,62 @@ func (c *Config) BatchTimeout() time.Duration {
 
 func (c *Config) LLMTimeout() time.Duration {
 	return time.Duration(c.LLM.TimeoutSeconds) * time.Second
+}
+
+// AnalyzeTimeout 是分析（画像/规则提炼）单次调用的超时。
+func (c *Config) AnalyzeTimeout() time.Duration {
+	return time.Duration(c.LLM.AnalysisTimeoutSeconds) * time.Second
+}
+
+// OverridesPathFor 返回与 config.yaml 同目录的覆盖层路径。
+func OverridesPathFor(cfgPath string) string {
+	return filepath.Join(filepath.Dir(cfgPath), "config.overrides.yaml")
+}
+
+// LoadOverrides 读取覆盖层；文件不存在返回空覆盖。
+func LoadOverrides(cfgPath string) (*Overrides, error) {
+	data, err := os.ReadFile(OverridesPathFor(cfgPath))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return &Overrides{}, nil
+		}
+		return nil, err
+	}
+	ov := &Overrides{}
+	if err := yaml.Unmarshal(data, ov); err != nil {
+		return nil, fmt.Errorf("解析配置覆盖 %s: %w", OverridesPathFor(cfgPath), err)
+	}
+	return ov, nil
+}
+
+// SaveOverrides 校验"config.yaml + 新覆盖"的合并结果，通过后原子写入覆盖层。
+// 返回合并后的完整配置，供调用方热应用。
+func SaveOverrides(cfgPath string, ov *Overrides) (*Config, error) {
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return nil, err
+	}
+	merged := &Config{}
+	if err := yaml.Unmarshal(data, merged); err != nil {
+		return nil, fmt.Errorf("解析配置 %s: %w", cfgPath, err)
+	}
+	ov.applyTo(merged)
+	merged.applyDefaults()
+	applyEnv(merged)
+	if err := merged.Validate(); err != nil {
+		return nil, err
+	}
+	out, err := yaml.Marshal(ov)
+	if err != nil {
+		return nil, err
+	}
+	body := append([]byte("# 由群哨 WebUI 生成：这里的值覆盖 config.yaml 中的同名配置，删除本文件即全部恢复。\n"), out...)
+	tmp := OverridesPathFor(cfgPath) + ".tmp"
+	if err := os.WriteFile(tmp, body, 0o600); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(tmp, OverridesPathFor(cfgPath)); err != nil {
+		return nil, err
+	}
+	return merged, nil
 }
