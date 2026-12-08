@@ -309,7 +309,7 @@ func TestReplayMetrics(t *testing.T) {
 	res = svc.Replay(nil, []llm.RuleDraft{
 		{Kind: "hint", Title: "提示", Description: "自然语言"},
 		{Kind: "drop", Title: "坏", Pattern: "("},
-	})
+	}, 0)
 	if len(res) != 2 || res[0].Replayable || res[1].Replayable {
 		t.Fatalf("hint/坏正则应不可回放：%+v", res)
 	}
