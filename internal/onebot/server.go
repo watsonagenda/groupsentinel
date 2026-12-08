@@ -11,6 +11,7 @@ package onebot
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,6 +55,34 @@ type Event struct {
 
 var cqCode = regexp.MustCompile(`\[CQ:[^\]]*\]`)
 
+// mentionedSelf 判断消息是否 @ 了机器人账号。
+func mentionedSelf(ev Event) bool {
+	var segs []Segment
+	if err := json.Unmarshal(ev.Message, &segs); err != nil {
+		return false
+	}
+	self := ev.SelfID.String()
+	if self == "" {
+		return false
+	}
+	for _, seg := range segs {
+		if seg.Type != "at" {
+			continue
+		}
+		switch q := seg.Data["qq"].(type) {
+		case string:
+			if q == self {
+				return true
+			}
+		case float64:
+			if strconv.FormatInt(int64(q), 10) == self {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ExtractText 把 OneBot 消息转为可读文本，供测试与日志复用。
 func ExtractText(ev Event) string {
 	var segs []Segment
@@ -75,6 +104,16 @@ func ExtractText(ev Event) string {
 				parts = append(parts, "@")
 			case "forward":
 				parts = append(parts, "[合并转发]")
+			case "video":
+				parts = append(parts, "[视频]")
+			case "file":
+				parts = append(parts, "[文件]")
+			case "record":
+				parts = append(parts, "[语音]")
+			default:
+				if seg.Type != "" {
+					parts = append(parts, "["+seg.Type+"]")
+				}
 			}
 		}
 		if t := strings.TrimSpace(strings.Join(parts, "")); t != "" {
@@ -109,6 +148,7 @@ type Server struct {
 
 	mu      sync.Mutex
 	conn    *websocket.Conn
+	srv     *http.Server
 	writeMu sync.Mutex
 }
 
@@ -134,11 +174,51 @@ func (s *Server) ListenAndServe(host string, port int) error {
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	return srv.ListenAndServe()
+	s.mu.Lock()
+	s.srv = srv
+	s.mu.Unlock()
+	err := srv.ListenAndServe()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+// Shutdown 关闭协议端连接与监听（优雅退出用）。
+// WebSocket 是 hijacked 连接，http.Server.Shutdown 管不到，必须先显式关闭。
+func (s *Server) Shutdown(ctx context.Context) error {
+	s.mu.Lock()
+	conn, srv := s.conn, s.srv
+	s.mu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if srv != nil {
+		return srv.Shutdown(ctx)
+	}
+	return nil
+}
+
+// Connected 报告协议端当前是否在线。
+func (s *Server) Connected() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.conn != nil
+}
+
+// authorized 用常量时间比较校验协议端 token。
+// 空 token 拒绝一切连接：非回环监听时 config.Validate 已强制要求配置 token。
+func (s *Server) authorized(r *http.Request) bool {
+	if s.Token == "" {
+		return false
+	}
+	h := strings.TrimSpace(r.Header.Get("Authorization"))
+	h = strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+	return subtle.ConstantTimeCompare([]byte(h), []byte(s.Token)) == 1
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
-	if s.Token != "" && !strings.Contains(r.Header.Get("Authorization"), s.Token) {
+	if !s.authorized(r) {
 		http.Error(w, "bad token", http.StatusUnauthorized)
 		return
 	}
@@ -213,6 +293,7 @@ func (s *Server) onFrame(data []byte) {
 			SenderID:   ev.UserID.String(),
 			SenderName: sender,
 			Text:       text,
+			AtMe:       mentionedSelf(ev),
 			TS:         ev.Time,
 			Uid: model.UID("qq", ev.GroupID.String(), ev.UserID.String(), ev.Time, text),
 		}:
