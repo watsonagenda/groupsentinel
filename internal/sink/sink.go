@@ -32,9 +32,34 @@ type Sink struct {
 	dayCount int
 }
 
+// dryRun 读演练开关（锁内读取，WebUI 可热切）。
+func (s *Sink) dryRun() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.DryRun
+}
+
+// DryRunEnabled 报告当前是否演练模式。
+func (s *Sink) DryRunEnabled() bool { return s.dryRun() }
+
+// SetDryRun 热切换演练模式（WebUI 设置页）。
+func (s *Sink) SetDryRun(v bool) {
+	s.mu.Lock()
+	s.DryRun = v
+	s.mu.Unlock()
+}
+
+// SetLimits 热更新每小时/每日转发上限。
+func (s *Sink) SetLimits(perHour, dailyCap int) {
+	s.mu.Lock()
+	s.MaxPerHour = perHour
+	s.DailyCap = dailyCap
+	s.mu.Unlock()
+}
+
 // Forward 转发一条重要消息；触发限流时静默跳过（内容已在库里，进日报仍可见）。
 func (s *Sink) Forward(ctx context.Context, msg model.Message, v llm.Verdict) error {
-	if s.DryRun {
+	if s.dryRun() {
 		// 演练模式不占用转发配额，否则演练几天会把正式启动后的额度悄悄用掉。
 		s.Log("[演练] 将转发到群 %s：%s", s.GroupID, truncate(msg.Text, 60))
 		return nil
