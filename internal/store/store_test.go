@@ -240,7 +240,7 @@ func TestMessagesPageAndRange(t *testing.T) {
 	}
 	defer st.Close()
 	for i := 1; i <= 5; i++ {
-		if _, err := st.AppendMessage(&Record{GroupID: "g"}); err != nil {
+		if _, err := st.AppendMessage(&Record{GroupID: "g", Text: string(rune('a' + i)), TS: int64(i)}); err != nil {
 			t.Fatal(err)
 		}
 	}
