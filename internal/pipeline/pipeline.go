@@ -455,6 +455,11 @@ func (p *Pipeline) DigestText(hours int) string {
 	var digest []store.Record
 	var uncertain []store.Record
 	for _, r := range records {
+		// 只统计/展示当前监控白名单内的群：群从白名单移除后，
+		// 它留在库里的历史判定也不能再出现在日报或外发文本里。
+		if p.Rules != nil && !p.Rules.AllowsGroup(r.GroupID) {
+			continue
+		}
 		if r.TS < since {
 			continue
 		}
@@ -482,7 +487,7 @@ func (p *Pipeline) DigestText(hours int) string {
 			hours, counts["total"], counts["immediate"], counts["digest"], counts["ignored"]),
 	}
 	if len(uncertain) > 0 {
-		lines = append(lines, fmt.Sprintf("拿不准 %d 条（在管理面板「今日」页处理）：", len(uncertain)))
+		lines = append(lines, fmt.Sprintf("拿不准 %d 条（在管理面板「看板」页处理）：", len(uncertain)))
 		n := len(uncertain)
 		if n > 10 {
 			n = 10
