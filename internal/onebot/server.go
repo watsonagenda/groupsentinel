@@ -241,9 +241,15 @@ func (s *Server) Call(ctx context.Context, action string, params map[string]any,
 
 	payload := map[string]any{"action": action, "params": params, "echo": echo}
 	s.writeMu.Lock()
+	// 写超时防止对端卡住时永久阻塞；写失败说明连接已不可信（可能只写了半帧，
+	// 或对端长时间不读导致超时），主动断开让协议端走重连流程——否则通道会
+	// “表面在线、外发全哑”，且后续每次外发都悄悄失败。
+	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	err := conn.WriteJSON(payload)
+	_ = conn.SetWriteDeadline(time.Time{})
 	s.writeMu.Unlock()
 	if err != nil {
+		_ = conn.Close()
 		return nil, fmt.Errorf("发送 %s 失败: %w", action, err)
 	}
 
