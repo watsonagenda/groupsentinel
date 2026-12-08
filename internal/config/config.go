@@ -106,10 +106,10 @@ func (c *Config) WebUIEnabled() bool {
 
 // Train 是采样训练模式的默认参数。
 type Train struct {
-	TargetCount  int `yaml:"target_count"`  // 采样条数（到量即停）
-	TargetHours  int `yaml:"target_hours"`  // 采样时长（与条数先到为准）
-	MaxCount     int `yaml:"max_count"`     // 条数硬上限
-	MinConfirmed int `yaml:"min_confirmed"` // 允许分析的最少人工确认数
+	TargetCount  int `yaml:"target_count" json:"target_count"`   // 采样条数（到量即停）
+	TargetHours  int `yaml:"target_hours" json:"target_hours"`   // 采样时长（与条数先到为准）
+	MaxCount     int `yaml:"max_count" json:"max_count"`         // 条数硬上限
+	MinConfirmed int `yaml:"min_confirmed" json:"min_confirmed"` // 允许分析的最少人工确认数
 }
 
 type Storage struct {
