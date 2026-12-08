@@ -484,6 +484,35 @@ func (s *Store) MessagesInRange(fromSeq, toSeq int64) []Record {
 	return out
 }
 
+// CountInRange 统计 (fromSeq, toSeq] 区间内的消息条数；toSeq=0 表示到最新。
+func (s *Store) CountInRange(fromSeq, toSeq int64) int {
+	s.mu.RLock()
+	tail := append([]Record(nil), s.tail...)
+	s.mu.RUnlock()
+	if len(tail) == 0 {
+		return 0
+	}
+	count := 0
+	if fromSeq < tail[0].Seq-1 {
+		records, err := readJSONLines[Record](filepath.Join(s.dir, "messages.ndjson"))
+		if err != nil {
+			return 0
+		}
+		for _, r := range records {
+			if r.Seq > fromSeq && (toSeq == 0 || r.Seq <= toSeq) {
+				count++
+			}
+		}
+		return count
+	}
+	for _, r := range tail {
+		if r.Seq > fromSeq && (toSeq == 0 || r.Seq <= toSeq) {
+			count++
+		}
+	}
+	return count
+}
+
 // VerdictSnapshot 返回最新判定副本。
 func (s *Store) VerdictSnapshot() map[int64]Verdict {
 	s.mu.RLock()
