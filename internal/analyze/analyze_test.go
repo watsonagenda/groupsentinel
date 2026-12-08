@@ -31,6 +31,7 @@ func (f *fakeAnalyzer) DraftRules(context.Context, llm.DraftRequest) (llm.DraftO
 
 func testConfig() *config.Config {
 	return &config.Config{
+		Rules: config.Rules{GroupAllowlist: []string{"1"}}, // seed 的消息都在群 "1"
 		LLM:   config.LLM{Model: "test-model", AnalyzeMaxCards: 200},
 		Train: config.Train{MinConfirmed: 3, TargetCount: 100, TargetHours: 24, MaxCount: 1000},
 	}
