@@ -22,6 +22,9 @@ type Card struct {
 	State string `json:"state"`
 
 	Importance  int     `json:"importance,omitempty"` // 生效重要度：用户裁决优先
+	// SuggestedLane 是模型原始建议（不随人工裁决变化），供看板展示与效果检查用。
+	SuggestedLane       string `json:"suggested_lane,omitempty"`
+	SuggestedImportance int    `json:"suggested_importance,omitempty"`
 	Category    string  `json:"category,omitempty"`
 	Reason      string  `json:"reason,omitempty"`
 	Uncertain   bool    `json:"uncertain,omitempty"`
@@ -76,6 +79,12 @@ func cardOf(r store.Record, v store.Verdict, hasV bool, l store.LabelRecord, has
 	if hasV {
 		c.State = "suggested"
 		c.Importance = v.Importance
+		c.SuggestedImportance = v.Importance
+		if v.Uncertain {
+			c.SuggestedLane = "defer"
+		} else {
+			c.SuggestedLane = laneForImportance(v.Importance)
+		}
 		c.Category = v.Category
 		c.Reason = v.Reason
 		c.Uncertain = v.Uncertain
