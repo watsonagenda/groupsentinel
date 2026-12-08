@@ -90,7 +90,6 @@ train:
   max_count: 1000       # 条数硬上限
   min_confirmed: 30     # 允许分析的最少人工确认数
 `
-`
 
 func main() {
 	if len(os.Args) < 2 {
