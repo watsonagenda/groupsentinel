@@ -19,5 +19,11 @@ jobs:
         run: go build ./...
       - name: vet
         run: go vet ./...
+      - name: js-syntax
+        run: |
+          for f in internal/webui/static/js/*.js; do
+            cp "$f" "/tmp/check-$(basename "$f" .js).mjs"
+            node --check "/tmp/check-$(basename "$f" .js).mjs"
+          done
       - name: test
         run: go test ./... -race -count=1

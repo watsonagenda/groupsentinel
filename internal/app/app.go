@@ -5,13 +5,17 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/watsonagenda/groupsentinel/internal/analyze"
 	"github.com/watsonagenda/groupsentinel/internal/config"
 	"github.com/watsonagenda/groupsentinel/internal/llm"
 	"github.com/watsonagenda/groupsentinel/internal/model"
@@ -21,13 +25,40 @@ import (
 	"github.com/watsonagenda/groupsentinel/internal/sink"
 	"github.com/watsonagenda/groupsentinel/internal/store"
 	"github.com/watsonagenda/groupsentinel/internal/train"
+	"github.com/watsonagenda/groupsentinel/internal/webui"
 )
 
+// version 是管理面板展示的版本号；发版时随 tag 更新。
+const version = "0.2.0"
+
 // Run 启动常驻服务，阻塞到收到中断信号。
-func Run(cfgPath string) error {
-	cfg, err := config.Load(cfgPath)
-	if err != nil {
-		return err
+func Run(cfgPath string) error { return run(cfgPath, false) }
+
+// RunWebUI 启动常驻服务并强制打开管理面板（qunshao webui 的入口）：
+// 首次配置可以缺失项容忍，登录后在面板里补齐。
+func RunWebUI(cfgPath string) error { return run(cfgPath, true) }
+
+func run(cfgPath string, forceWebUI bool) error {
+	var (
+		cfg *config.Config
+		err error
+	)
+	if forceWebUI {
+		var missing []string
+		cfg, missing, err = config.LoadForSetup(cfgPath)
+		if err != nil {
+			return err
+		}
+		for _, m := range missing {
+			log.Printf("提示：%s 尚未配置，可先在管理面板里完成", m)
+		}
+		enabled := true
+		cfg.WebUI.Enabled = &enabled
+	} else {
+		cfg, err = config.Load(cfgPath)
+		if err != nil {
+			return err
+		}
 	}
 	st, err := store.Open(cfg.Storage.Path)
 	if err != nil {
@@ -40,11 +71,13 @@ func Run(cfgPath string) error {
 	if err != nil {
 		return err
 	}
-	var classifier llm.Classifier
-	if cfg.LLM.Provider == "off" {
-		classifier = llm.Off{}
-	} else {
-		classifier = llm.NewClient(cfg.LLM.BaseURL, cfg.LLM.APIKey, cfg.LLM.Model, cfg.LLMTimeout())
+	var classifier llm.Classifier = llm.Off{}
+	var analyzer llm.Analyzer = llm.OffAnalyzer{}
+	if cfg.LLM.Provider != "off" {
+		client := llm.NewClientWithTimeouts(cfg.LLM.BaseURL, cfg.LLM.APIKey, cfg.LLM.Model,
+			cfg.LLMTimeout(), cfg.AnalyzeTimeout())
+		classifier = client
+		analyzer = client
 	}
 
 	server := onebot.New(cfg.Source.AccessToken, cfg.Account.MasterQQ)
@@ -85,6 +118,47 @@ func Run(cfgPath string) error {
 	pl.TrainSessionFor = func(model.Message) string { return tm.ActiveSessionID() }
 	pl.OnIngest = func(int64) { tm.NoteIngest() }
 
+	an := analyze.New(st, analyzer, cfg)
+
+	// 管理面板：默认只监听 127.0.0.1；失败不影响核心转发
+	var ws *webui.Server
+	if cfg.WebUIEnabled() {
+		if panel, werr := webui.New(webui.Options{
+			CfgPath:   cfgPath,
+			Cfg:       cfg,
+			Store:     st,
+			Pipeline:  pl,
+			Train:     tm,
+			Analyze:   an,
+			Analyzer:  analyzer,
+			Groups:    groupSource{srv: server},
+			Connected: server.Connected,
+			Dropped:   server.Dropped,
+			Version:   version,
+			StartedAt: time.Now(),
+		}); werr != nil {
+			log.Printf("管理面板初始化失败（核心转发不受影响）：%v", werr)
+		} else {
+			ws = panel
+			go func() {
+				if err := panel.ListenAndServe(); err != nil {
+					log.Printf("管理面板退出（核心转发不受影响）：%v", err)
+				}
+			}()
+			log.Printf("管理面板：%s（登录令牌在 %s）", panel.URL(), webui.TokenPath(st.Dir()))
+			if forceWebUI {
+				if tok, terr := webui.LoadOrCreateToken(st.Dir()); terr == nil {
+					u := panel.URL() + "#token=" + url.QueryEscape(tok)
+					fmt.Println("管理面板：" + u)
+					go func() {
+						time.Sleep(400 * time.Millisecond)
+						openBrowser(u)
+					}()
+				}
+			}
+		}
+	}
+
 	if cfg.Sink.DryRun {
 		log.Printf("演练模式：判定结果只记录不外发；确认后把 sink.dry_run 改为 false 才真正转发")
 	}
@@ -106,7 +180,57 @@ func Run(cfgPath string) error {
 
 	<-ctx.Done()
 	log.Printf("收到退出信号，正在收尾")
+	if ws != nil {
+		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = ws.Shutdown(sctx)
+		cancel()
+	}
+	// 把缓冲里剩余的判定跑完（训练数据不会因此外发）
+	fctx, fcancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := pl.Flush(fctx); err != nil {
+		log.Printf("收尾判定失败：%v", err)
+	}
+	fcancel()
 	return nil
+}
+
+// groupSource 是 webui.GroupSource 的窄适配层：只暴露查群名/群列表，不暴露发送。
+type groupSource struct{ srv *onebot.Server }
+
+func (g groupSource) GroupNames(ctx context.Context, ids []string) map[string]string {
+	out := make(map[string]string, len(ids))
+	for _, id := range ids {
+		if name := g.srv.GroupName(ctx, id); name != "" {
+			out[id] = name
+		}
+	}
+	return out
+}
+
+func (g groupSource) GroupList(ctx context.Context) ([]webui.GroupRef, error) {
+	gs, err := g.srv.GroupList(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]webui.GroupRef, 0, len(gs))
+	for _, gr := range gs {
+		out = append(out, webui.GroupRef{ID: gr.ID, Name: gr.Name})
+	}
+	return out, nil
+}
+
+// openBrowser 尝试在桌面环境打开面板地址（失败静默，URL 已打印）。
+func openBrowser(u string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", u)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", u)
+	default:
+		cmd = exec.Command("xdg-open", u)
+	}
+	_ = cmd.Start()
 }
 
 func consume(ctx context.Context, cfg *config.Config, server *onebot.Server, pl *pipeline.Pipeline) {

@@ -1,0 +1,364 @@
+package webui
+
+import (
+	"context"
+	"crypto/sha256"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/watsonagenda/groupsentinel/internal/config"
+	"github.com/watsonagenda/groupsentinel/internal/store"
+)
+
+// trainView 是训练会话与其收集进度的展示视图。
+type trainView struct {
+	Session   *store.TrainSession `json:"session,omitempty"`
+	Collected int                 `json:"collected"`
+}
+
+type statusResp struct {
+	Version         string         `json:"version"`
+	UptimeSeconds   int64          `json:"uptime_seconds"`
+	SourceConnected bool           `json:"source_connected"`
+	Dropped         int64          `json:"dropped"`
+	DryRun          bool           `json:"dry_run"`
+	SinkGroup       string         `json:"sink_group"`
+	Groups          []string       `json:"groups"`
+	Counts          map[string]int `json:"counts"`
+	Pending         int            `json:"pending"`
+	Profile         string         `json:"profile,omitempty"`
+	Train           trainView      `json:"train"`
+	LLMProvider     string         `json:"llm_provider"`
+	LLMModel        string         `json:"llm_model,omitempty"`
+	WebUIHost       string         `json:"webui_host"`
+	WebUIPort       int            `json:"webui_port"`
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	cfg := s.o.Cfg
+	counts, _ := s.o.Store.Counts(time.Now().Add(-24 * time.Hour).Unix())
+	records, verdicts := s.o.Store.Snapshot()
+	labels := s.o.Store.LatestLabels()
+	pending := 0
+	for _, rec := range records {
+		v, hasV := verdicts[rec.Seq]
+		if !hasV || !v.Uncertain || v.Mode == "train" {
+			continue
+		}
+		if _, hasL := labels[rec.Seq]; hasL {
+			continue
+		}
+		pending++
+	}
+	var connected bool
+	var dropped int64
+	if s.o.Connected != nil {
+		connected = s.o.Connected()
+	}
+	if s.o.Dropped != nil {
+		dropped = s.o.Dropped()
+	}
+	writeJSON(w, http.StatusOK, statusResp{
+		Version:         s.o.Version,
+		UptimeSeconds:   int64(time.Since(s.o.StartedAt).Seconds()),
+		SourceConnected: connected,
+		Dropped:         dropped,
+		DryRun:          cfg.Sink.DryRun,
+		SinkGroup:       cfg.Sink.GroupID,
+		Groups:          cfg.Rules.GroupAllowlist,
+		Counts:          counts,
+		Pending:         pending,
+		Profile:         s.o.Pipeline.Profile(),
+		Train:           s.trainView(),
+		LLMProvider:     cfg.LLM.Provider,
+		LLMModel:        cfg.LLM.Model,
+		WebUIHost:       cfg.WebUI.Host,
+		WebUIPort:       cfg.WebUI.Port,
+	})
+}
+
+func (s *Server) trainView() trainView {
+	ts, ok := s.o.Train.Session()
+	if !ok {
+		return trainView{}
+	}
+	return trainView{Session: &ts, Collected: s.o.Train.Collected()}
+}
+
+// ---------- 配置 ----------
+
+type configView struct {
+	AllowGroups     []string     `json:"allow_groups"`
+	SinkGroup       string       `json:"sink_group"`
+	DryRun          bool         `json:"dry_run"`
+	MaxPerHour      int          `json:"max_per_hour"`
+	DailyCap        int          `json:"daily_cap"`
+	LLM             llmView      `json:"llm"`
+	Train           config.Train `json:"train"`
+	WebUIHost       string       `json:"webui_host"`
+	WebUIPort       int          `json:"webui_port"`
+	WebUIAllowRemote bool        `json:"webui_allow_remote"`
+	OverridesPath   string       `json:"overrides_path"`
+}
+
+type llmView struct {
+	Provider        string `json:"provider"`
+	BaseURL         string `json:"base_url"`
+	Model           string `json:"model"`
+	HasKey          bool   `json:"has_key"`
+	InterestProfile string `json:"interest_profile"`
+}
+
+func configViewOf(cfg *config.Config, cfgPath string) configView {
+	return configView{
+		AllowGroups: append([]string(nil), cfg.Rules.GroupAllowlist...),
+		SinkGroup:   cfg.Sink.GroupID,
+		DryRun:      cfg.Sink.DryRun,
+		MaxPerHour:  cfg.Sink.MaxPerHour,
+		DailyCap:    cfg.Sink.DailyCap,
+		LLM: llmView{
+			Provider:        cfg.LLM.Provider,
+			BaseURL:         cfg.LLM.BaseURL,
+			Model:           cfg.LLM.Model,
+			HasKey:          cfg.LLM.APIKey != "",
+			InterestProfile: cfg.LLM.InterestProfile,
+		},
+		Train:            cfg.Train,
+		WebUIHost:        cfg.WebUI.Host,
+		WebUIPort:        cfg.WebUI.Port,
+		WebUIAllowRemote: cfg.WebUI.AllowRemote,
+		OverridesPath:    config.OverridesPathFor(cfgPath),
+	}
+}
+
+func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, configViewOf(s.o.Cfg, s.o.CfgPath))
+}
+
+type configPostReq struct {
+	AllowGroups          []string `json:"allow_groups"`
+	SinkGroup            string   `json:"sink_group"`
+	DryRun               *bool    `json:"dry_run"`
+	ConfirmSinkChange    bool     `json:"confirm_sink_change"`
+	ConfirmDisableDryRun bool     `json:"confirm_disable_dry_run"`
+	MaxPerHour           *int     `json:"max_per_hour"`
+	DailyCap             *int     `json:"daily_cap"`
+	TrainTargetCount     *int     `json:"train_target_count"`
+	TrainTargetHours     *int     `json:"train_target_hours"`
+	TrainMinConfirmed    *int     `json:"train_min_confirmed"`
+	TrainMaxCount        *int     `json:"train_max_count"`
+}
+
+func groupIDValid(id string) bool {
+	if len(id) < 4 || len(id) > 12 {
+		return false
+	}
+	for _, c := range id {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func ensureRules(ov *config.Overrides) *config.RulesOverride {
+	if ov.Rules == nil {
+		ov.Rules = &config.RulesOverride{}
+	}
+	return ov.Rules
+}
+
+func ensureSink(ov *config.Overrides) *config.SinkOverride {
+	if ov.Sink == nil {
+		ov.Sink = &config.SinkOverride{}
+	}
+	return ov.Sink
+}
+
+func ensureTrain(ov *config.Overrides) *config.TrainOverride {
+	if ov.Train == nil {
+		ov.Train = &config.TrainOverride{}
+	}
+	return ov.Train
+}
+
+func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
+	var req configPostReq
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求体需要是 JSON")
+		return
+	}
+	ov, err := config.LoadOverrides(s.o.CfgPath)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "读取配置覆盖层失败："+err.Error())
+		return
+	}
+	var notice []string
+
+	if req.AllowGroups != nil {
+		seen := make(map[string]bool, len(req.AllowGroups))
+		clean := make([]string, 0, len(req.AllowGroups))
+		for _, id := range req.AllowGroups {
+			id = strings.TrimSpace(id)
+			if id == "" || seen[id] {
+				continue
+			}
+			if !groupIDValid(id) {
+				writeErr(w, http.StatusBadRequest, "群号必须是 4–12 位数字："+id)
+				return
+			}
+			seen[id] = true
+			clean = append(clean, id)
+		}
+		ensureRules(ov).GroupAllowlist = &clean
+		if len(clean) == 0 {
+			notice = append(notice, "监控群列表为空：保存后不会监控任何群。")
+		}
+	}
+
+	sinkChanged := false
+	if req.SinkGroup != "" && req.SinkGroup != s.o.Cfg.Sink.GroupID {
+		if !groupIDValid(req.SinkGroup) {
+			writeErr(w, http.StatusBadRequest, "目标群号必须是 4–12 位数字")
+			return
+		}
+		if !req.ConfirmSinkChange {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "更换唯一目标群需要二次确认",
+				"code":  "confirm_sink_change",
+			})
+			return
+		}
+		sink := ensureSink(ov)
+		sink.GroupID = &req.SinkGroup
+		forceDry := true
+		sink.DryRun = &forceDry // 换目标群后强制回到演练模式
+		sinkChanged = true
+		notice = append(notice, "目标群已更换：已自动切回演练模式（dry_run=true）；确认新目标群无误后再关闭演练。")
+	}
+
+	if req.DryRun != nil && !sinkChanged {
+		if !*req.DryRun && s.o.Cfg.Sink.DryRun && !req.ConfirmDisableDryRun {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "关闭演练模式后，判定为「立刻转发」的消息会真实发到目标群，需要二次确认",
+				"code":  "confirm_disable_dry_run",
+			})
+			return
+		}
+		ensureSink(ov).DryRun = req.DryRun
+	}
+	if req.MaxPerHour != nil {
+		if *req.MaxPerHour < 1 || *req.MaxPerHour > 1000 {
+			writeErr(w, http.StatusBadRequest, "每小时上限需在 1–1000 之间")
+			return
+		}
+		ensureSink(ov).MaxPerHour = req.MaxPerHour
+	}
+	if req.DailyCap != nil {
+		if *req.DailyCap < 1 || *req.DailyCap > 5000 {
+			writeErr(w, http.StatusBadRequest, "每日上限需在 1–5000 之间")
+			return
+		}
+		ensureSink(ov).DailyCap = req.DailyCap
+	}
+	tr := ensureTrain(ov)
+	if req.TrainTargetCount != nil {
+		tr.TargetCount = req.TrainTargetCount
+	}
+	if req.TrainTargetHours != nil {
+		tr.TargetHours = req.TrainTargetHours
+	}
+	if req.TrainMinConfirmed != nil {
+		tr.MinConfirmed = req.TrainMinConfirmed
+	}
+	if req.TrainMaxCount != nil {
+		tr.MaxCount = req.TrainMaxCount
+	}
+
+	merged, err := config.SaveOverrides(s.o.CfgPath, ov)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "配置未保存："+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"saved":            true,
+		"restart_required": true,
+		"notice":           strings.Join(notice, "\n"),
+		"config":           configViewOf(merged, s.o.CfgPath),
+	})
+}
+
+func (s *Server) handleTokenReset(w http.ResponseWriter, r *http.Request) {
+	tok, err := ResetToken(s.o.Store.Dir())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "重置令牌失败："+err.Error())
+		return
+	}
+	secret, err := resetSecret(s.o.Store.Dir())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "重置会话密钥失败："+err.Error())
+		return
+	}
+	s.mu.Lock()
+	s.tokenHash = sha256.Sum256([]byte(tok))
+	s.secret = secret
+	s.mu.Unlock()
+	s.clearSessionCookie(w)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token":  tok,
+		"notice": "旧令牌与所有已登录会话已立即失效。请保存新令牌，并用它重新登录。",
+	})
+}
+
+// ---------- 群列表 ----------
+
+func (s *Server) handleGroups(w http.ResponseWriter, r *http.Request) {
+	cfg := s.o.Cfg
+	allow := make([]GroupRef, 0, len(cfg.Rules.GroupAllowlist))
+	names := map[string]string{}
+	if s.o.Groups != nil && len(cfg.Rules.GroupAllowlist) > 0 {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		names = s.o.Groups.GroupNames(ctx, cfg.Rules.GroupAllowlist)
+		cancel()
+	}
+	for _, id := range cfg.Rules.GroupAllowlist {
+		allow = append(allow, GroupRef{ID: id, Name: names[id]})
+	}
+	var available []GroupRef
+	availableErr := ""
+	connected := true
+	if s.o.Connected != nil {
+		connected = s.o.Connected()
+	}
+	if s.o.Groups != nil && connected {
+		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+		gs, err := s.o.Groups.GroupList(ctx)
+		cancel()
+		if err != nil {
+			availableErr = err.Error()
+		} else {
+			available = gs
+		}
+	} else if !connected {
+		availableErr = "协议端未连接，无法拉取账号所在群列表"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"allow":           allow,
+		"available":       available,
+		"available_error": availableErr,
+	})
+}
+
+// ---------- 日报预览 ----------
+
+func (s *Server) handleDigestPreview(w http.ResponseWriter, r *http.Request) {
+	hours := s.o.Cfg.Digest.Hours
+	if v := r.URL.Query().Get("hours"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 168 {
+			hours = n
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"hours": hours, "text": s.o.Pipeline.DigestText(hours)})
+}

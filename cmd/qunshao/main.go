@@ -3,6 +3,7 @@
 // 用法：
 //
 //	qunshao init -c config.yaml   # 生成配置模板
+//	qunshao webui -c config.yaml  # 启动服务并打开管理面板（首次配置向导）
 //	qunshao run -c config.yaml    # 启动常驻服务
 //	qunshao status -c config.yaml # 最近24小时统计
 //	qunshao digest -c config.yaml # 打印一份日报
@@ -112,6 +113,10 @@ func main() {
 		if err := app.Run(*cfgPath); err != nil {
 			fatal(err)
 		}
+	case "webui":
+		if err := app.RunWebUI(*cfgPath); err != nil {
+			fatal(err)
+		}
 	case "status", "digest":
 		if err := readOnlyCommand(*cfgPath, cmd); err != nil {
 			fatal(err)
@@ -165,6 +170,7 @@ func usage() {
 
 命令：
   init    -c config.yaml   生成配置模板
+  webui   -c config.yaml   启动服务并打开管理面板（浏览器里完成配置/采样训练）
   run     -c config.yaml   启动常驻服务
   status  -c config.yaml   最近24小时统计
   digest  -c config.yaml   打印一份日报`)
