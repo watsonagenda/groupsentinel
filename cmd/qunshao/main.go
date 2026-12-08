@@ -9,10 +9,13 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/watsonagenda/groupsentinel/internal/app"
 	"github.com/watsonagenda/groupsentinel/internal/config"
@@ -30,9 +33,9 @@ account:
   bot_qq: ""           # 协议端登录的小号，仅作记录
 
 source:
-  host: 0.0.0.0        # OneBot 反向 WS 监听地址
+  host: 127.0.0.1      # OneBot 反向 WS 监听地址；改 0.0.0.0 时务必保留下面的 token
   port: 8091           # 协议端连这里，例如 ws://<机器IP>:8091
-  access_token: ""     # 两边保持一致
+  access_token: "REPLACE_WITH_ACCESS_TOKEN"  # init 已自动生成；协议端里填同一个
 
 rules:
   group_allowlist:           # 【必填】只监控这些群号，替换成真实群号
@@ -48,13 +51,15 @@ rules:
 llm:
   provider: off               # off=先只记录不过模型；换成 openai_compatible 并填下面三项
   base_url: ""                # 例如 https://api.deepseek.com/v1
-  api_key: ""                 # 建议环境变量注入，不要把真 key 提交到仓库
+  api_key: ""                 # 建议环境变量注入（QUNSHAO_LLM_API_KEY），不要把真 key 提交到仓库
   model: ""
   interest_profile: |
     我对以下感兴趣：@我的消息、与截止时间/日期相关的事、突发变更、我能参与的活动、有用的资源。
     我不感兴趣：日常灌水、复读、广告、拉票砍价、与我无关的闲聊。
   max_examples: 8              # 带几条你的纠正进 prompt
   timeout_seconds: 30
+  analysis_timeout_seconds: 120   # 分析（画像/规则提炼）单次超时
+  analyze_max_cards: 200          # 分析最多读入多少张已确认卡片
   batch:
     max_size: 15               # 攒够 N 条判一次
     max_wait_seconds: 20       # 或最多等 N 秒
@@ -71,6 +76,20 @@ digest:
 
 storage:
   path: data
+
+webui:
+  enabled: true         # 本地管理面板（配置 / 采样训练 / 待定队列 / 规则）
+  host: 127.0.0.1       # 只监听本机；不要暴露到公网
+  port: 8092
+  allow_remote: false   # 非回环监听必须显式打开，并自行承担未加密传输风险
+  session_days: 7
+
+train:
+  target_count: 400     # 采样条数（到量即停）
+  target_hours: 168     # 或采样时长（小时），与条数先到为准
+  max_count: 1000       # 条数硬上限
+  min_confirmed: 30     # 允许分析的最少人工确认数
+`
 `
 
 func main() {
@@ -81,9 +100,11 @@ func main() {
 	cmd := os.Args[1]
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	cfgPath := fs.String("c", "config.yaml", "配置文件路径")
+	_ = fs.Parse(os.Args[2:]) // 不解析的话 -c 永远不生效（v0.2 修复）
 	switch cmd {
 	case "init":
-		if err := os.WriteFile(*cfgPath, []byte(template), 0o644); err != nil {
+		body := strings.ReplaceAll(template, "REPLACE_WITH_ACCESS_TOKEN", randomToken())
+		if err := os.WriteFile(*cfgPath, []byte(body), 0o644); err != nil {
 			fatal(err)
 		}
 		fmt.Printf("已生成 %s，填好 account.master_qq / rules.group_allowlist / sink.group_id 即可\n",
@@ -129,6 +150,15 @@ func readOnlyCommand(cfgPath, cmd string) error {
 		fmt.Println(pl.DigestText(cfg.Digest.Hours))
 	}
 	return nil
+}
+
+// randomToken 生成 init 模板用的随机协议端 token。
+func randomToken() string {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return fmt.Sprintf("%x", os.Getpid())
+	}
+	return hex.EncodeToString(buf)
 }
 
 func usage() {
