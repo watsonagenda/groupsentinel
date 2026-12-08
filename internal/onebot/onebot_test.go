@@ -231,6 +231,7 @@ func TestCallEchoAndGroupName(t *testing.T) {
 // TestReconnectTakesOver 协议端重连后新连接必须接管收发。
 func TestReconnectTakesOver(t *testing.T) {
 	s := New("", "999")
+	s.OnlyGroup = "888" // 本测试向该群发送
 	s.Log = func(string, ...any) {}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
