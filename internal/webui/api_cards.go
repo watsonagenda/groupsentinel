@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/watsonagenda/groupsentinel/internal/store"
 )
@@ -14,7 +15,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit := 300
 	if v := q.Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 1000 {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 2000 {
 			limit = n
 		}
 	}
@@ -31,7 +32,32 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 			records = records[len(records)-limit:]
 		}
 	} else {
-		records = s.o.Store.RecentMessages(limit)
+		// 看板：按时间范围取常规运行的消息（训练会话的消息不进看板）
+		hours := 0
+		if v := q.Get("hours"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 && n <= 8760 {
+				hours = n
+			}
+		}
+		cutoff := int64(0)
+		if hours > 0 {
+			cutoff = time.Now().Add(-time.Duration(hours) * time.Hour).Unix()
+		}
+		pool := s.o.Store.RecentMessages(0) // 内存窗口全量（≤2 万条），本地量级足够
+		filtered := make([]store.Record, 0, limit)
+		for _, rec := range pool {
+			if rec.TrainSession != "" {
+				continue
+			}
+			if cutoff > 0 && rec.TS < cutoff {
+				continue
+			}
+			filtered = append(filtered, rec)
+		}
+		if len(filtered) > limit {
+			filtered = filtered[len(filtered)-limit:]
+		}
+		records = filtered
 	}
 	_, verdicts := s.o.Store.Snapshot()
 	labels := s.o.Store.LatestLabels()
