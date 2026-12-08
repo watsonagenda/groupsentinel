@@ -72,10 +72,22 @@ func (s *Service) Job() (Job, bool) {
 // 排除「拿不准(defer)」与批量确认(webui-bulk)，只信用户逐条裁决过的标签。
 // sessionID 非空时只取该训练会话窗口内的消息。
 func (s *Service) Samples(sessionID string, limit int) []Sample {
+	var allow map[string]bool
+	if s.cfg != nil {
+		allow = make(map[string]bool, len(s.cfg.Rules.GroupAllowlist))
+		for _, id := range s.cfg.Rules.GroupAllowlist {
+			allow[id] = true
+		}
+	}
 	records, verdicts := s.st.Snapshot()
 	labels := s.st.LatestLabels()
 	var out []Sample
 	for _, r := range records {
+		// 只取当前监控白名单内的群：移除某群后，它的旧标签既不该计入
+		// 「可学习样本」，也不该被送去外部模型或随回放接口返回原文。
+		if allow != nil && !allow[r.GroupID] {
+			continue
+		}
 		if sessionID != "" && r.TrainSession != sessionID {
 			continue
 		}
