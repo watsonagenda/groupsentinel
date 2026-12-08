@@ -39,6 +39,16 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		records = s.o.Store.MessagesInRange(ts.StartSeq, ts.EndSeq)
+		{
+			allow := s.allowSet()
+			kept := make([]store.Record, 0, len(records))
+			for _, rec := range records {
+				if allow[rec.GroupID] {
+					kept = append(kept, rec)
+				}
+			}
+			records = kept
+		}
 		if len(records) > limit {
 			records = records[len(records)-limit:]
 		}
@@ -55,8 +65,14 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 			cutoff = time.Now().Add(-time.Duration(hours) * time.Hour).Unix()
 		}
 		pool := s.o.Store.RecentMessages(0) // 内存窗口全量（≤2 万条），本地量级足够
+		allow := s.allowSet()
 		filtered := make([]store.Record, 0, limit)
 		for _, rec := range pool {
+			// 白名单过滤必须在截断之前：否则被移出的群会占掉 limit 配额，
+			// 看板少返回监控群的卡片、与「范围内 N 条」对不上。
+			if !allow[rec.GroupID] {
+				continue
+			}
 			if rec.TrainSession != "" {
 				continue
 			}
@@ -69,16 +85,6 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 			filtered = filtered[len(filtered)-limit:]
 		}
 		records = filtered
-	}
-	{
-		allow := s.allowSet()
-		kept := make([]store.Record, 0, len(records))
-		for _, rec := range records {
-			if allow[rec.GroupID] {
-				kept = append(kept, rec)
-			}
-		}
-		records = kept
 	}
 	_, verdicts := s.o.Store.Snapshot()
 	labels := s.o.Store.LatestLabels()
