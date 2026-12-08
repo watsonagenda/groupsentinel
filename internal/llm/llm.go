@@ -43,15 +43,40 @@ type Client struct {
 	apiKey  string
 	model   string
 	hc      *http.Client
+
+	classifyTimeout time.Duration
+	analyzeTimeout  time.Duration
 }
 
 func NewClient(baseURL, apiKey, model string, timeout time.Duration) *Client {
-	return &Client{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		apiKey:  apiKey,
-		model:   model,
-		hc:      &http.Client{Timeout: timeout},
+	if timeout <= 0 {
+		timeout = 30 * time.Second
 	}
+	return &Client{
+		baseURL:         strings.TrimRight(baseURL, "/"),
+		apiKey:          apiKey,
+		model:           model,
+		hc:              &http.Client{Timeout: timeout},
+		classifyTimeout: timeout,
+		analyzeTimeout:  timeout,
+	}
+}
+
+// NewClientWithTimeouts 允许分类与分析使用不同的单次超时。
+func NewClientWithTimeouts(baseURL, apiKey, model string, classify, analyze time.Duration) *Client {
+	if classify <= 0 {
+		classify = 30 * time.Second
+	}
+	if analyze <= 0 {
+		analyze = 120 * time.Second
+	}
+	max := classify
+	if analyze > max {
+		max = analyze
+	}
+	c := NewClient(baseURL, apiKey, model, max)
+	c.classifyTimeout, c.analyzeTimeout = classify, analyze
+	return c
 }
 
 const systemPrompt = `你是群消息价值筛选器。用户加入了很多群聊（工作群、社群、活动群等），消息量大，
@@ -273,7 +298,9 @@ func (c *Client) Classify(ctx context.Context, profile string, examples []Exampl
 	if len(msgs) == 0 {
 		return nil, nil
 	}
-	content, err := c.chat(ctx, buildSystemPrompt(profile), buildUserPrompt(examples, msgs), 0.2, 0)
+	cctx, cancel := context.WithTimeout(ctx, c.classifyTimeout)
+	defer cancel()
+	content, err := c.chat(cctx, buildSystemPrompt(profile), buildUserPrompt(examples, msgs), 0.2, 0)
 	if err != nil {
 		return nil, err
 	}
