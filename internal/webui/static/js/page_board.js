@@ -190,8 +190,12 @@ async function showEffectCheck(stats) {
     }
     return box;
   };
-  body.appendChild(samples('漏报', 'AI 说不用管，你改得更重要', stats.missed, 'danger-text'));
-  body.appendChild(samples('误报', 'AI 建议转发，你改得没那么重要', stats.false_positive, 'warn-text'));
+  for (const box of [
+    samples('漏报', 'AI 说不用管，你改得更重要', stats.missed, 'danger-text'),
+    samples('误报', 'AI 建议转发，你改得没那么重要', stats.false_positive, 'warn-text'),
+  ]) {
+    if (box) body.appendChild(box);
+  }
 
   body.appendChild(h('p', { class: 'sub' },
     `学习：目前有 ${stats.learnable} 条已确认样本可以进入分析（至少需要 ${stats.min_confirmed} 条）。`));
