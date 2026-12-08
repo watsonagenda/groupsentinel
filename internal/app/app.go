@@ -29,7 +29,7 @@ import (
 )
 
 // version 是管理面板展示的版本号；发版时随 tag 更新。
-const version = "0.2.3"
+const version = "0.2.4"
 
 // Run 启动常驻服务，阻塞到收到中断信号。
 func Run(cfgPath string) error { return run(cfgPath, false) }
@@ -250,16 +250,19 @@ func consume(ctx context.Context, cfg *config.Config, server *onebot.Server, pl 
 			}
 		case cmd := <-server.Commands:
 			if strings.HasPrefix(cmd, "群列表") {
-				groups, err := server.GroupList(ctx)
-				reply := "拉取群列表失败：" + err.Error()
-				if err == nil {
-					lines := make([]string, 0, len(groups))
-					for _, g := range groups {
-						lines = append(lines, g.ID+" | "+g.Name)
+				// 只回当前监控白名单本身（定向监测的又一道口子）：
+				// 群里永远看不到账号所在的全部群，配置请到本地面板里改。
+				lines := make([]string, 0, len(cfg.Rules.GroupAllowlist))
+				for _, id := range cfg.Rules.GroupAllowlist {
+					nameCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+					name := server.GroupName(nameCtx, id)
+					cancel()
+					if name == "" {
+						name = "（群名未知）"
 					}
-					reply = "账号所在的群（把要监控的群号填进 rules.group_allowlist 后重启）：\n" +
-						strings.Join(lines, "\n")
+					lines = append(lines, id+" | "+name)
 				}
+				reply := "当前监控的群（rules.group_allowlist）：\n" + strings.Join(lines, "\n")
 				sendToSink(ctx, cfg, server, reply)
 				continue
 			}
