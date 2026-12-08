@@ -26,7 +26,7 @@ import (
 const template = `# 群哨配置模板（init 生成）
 
 account:
-  master_qq: ""        # 你的主号 QQ：命令与日报的接收方
+  master_qq: ""        # 你的主号 QQ：在目标群里发命令时据此识别你（可选；群哨没有私聊通道）
   bot_qq: ""           # 协议端登录的小号，仅作记录
 
 source:

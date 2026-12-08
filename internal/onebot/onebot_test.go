@@ -47,6 +47,7 @@ func TestExtractText(t *testing.T) {
 // self_id 回声过滤、非主号私聊忽略。
 func TestServerRoundTrip(t *testing.T) {
 	s := New("tok", "999")
+	s.OnlyGroup = "777" // 单目的地：本测试中唯一允许外发的群
 	s.Log = func(string, ...any) {}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -102,24 +103,40 @@ func TestServerRoundTrip(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 
+	// 红线：连主号的私聊也不再处理——私聊事件一律丢弃
 	write(`{"post_type":"message","message_type":"private","self_id":1,"user_id":999,` +
 		`"message":[{"type":"text","data":{"text":"状态"}}]}`)
+	select {
+	case cmd := <-s.Commands:
+		t.Fatalf("私聊不应再产生命令（红线：无任何私聊能力）：%q", cmd)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	// 命令入口：目标群内、主号本人发送的文本
+	write(`{"post_type":"message","message_type":"group","self_id":1,"group_id":777,` +
+		`"user_id":999,"time":1700000001,` +
+		`"message":[{"type":"text","data":{"text":"状态"}}],` +
+		`"sender":{"nickname":"主号"}}`)
 	select {
 	case cmd := <-s.Commands:
 		if cmd != "状态" {
 			t.Fatalf("命令不对：%q", cmd)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("没收到命令")
+		t.Fatal("目标群内主号的命令未被识别")
 	}
 
-	// 非主号的私聊不应产生命令
-	write(`{"post_type":"message","message_type":"private","self_id":1,"user_id":123,` +
-		`"message":[{"type":"text","data":{"text":"在吗"}}]}`)
+	// 同一句命令在非目标群 / 非主号发出时都不应识别
+	write(`{"post_type":"message","message_type":"group","self_id":1,"group_id":123,` +
+		`"user_id":999,"time":1700000002,` +
+		`"message":[{"type":"text","data":{"text":"状态"}}]}`)
+	write(`{"post_type":"message","message_type":"group","self_id":1,"group_id":777,` +
+		`"user_id":456,"time":1700000003,` +
+		`"message":[{"type":"text","data":{"text":"状态"}}]}`)
 	select {
 	case cmd := <-s.Commands:
-		t.Fatalf("他人私聊不应上报：%q", cmd)
-	case <-time.After(300 * time.Millisecond):
+		t.Fatalf("非目标群或非主号的文本不应产生命令：%q", cmd)
+	case <-time.After(400 * time.Millisecond):
 	}
 
 	go func() {
@@ -214,6 +231,7 @@ func TestCallEchoAndGroupName(t *testing.T) {
 // TestReconnectTakesOver 协议端重连后新连接必须接管收发。
 func TestReconnectTakesOver(t *testing.T) {
 	s := New("", "999")
+	s.OnlyGroup = "888" // 本测试向该群发送
 	s.Log = func(string, ...any) {}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -383,5 +401,44 @@ func TestGroupNameWithoutConnection(t *testing.T) {
 	s := New("", "999")
 	if got := s.GroupName(context.Background(), "555"); got != "" {
 		t.Fatalf("未连接时应返回空串而不是 panic，得到 %q", got)
+	}
+}
+
+
+// TestActionWhitelist 验证 OneBot 动作白名单：私聊/群管理等动作在 Call 层直接拒绝。
+func TestActionWhitelist(t *testing.T) {
+	s := New("", "")
+	s.Log = func(string, ...any) {}
+	for _, bad := range []string{"send_private_msg", "set_group_ban", "set_group_kick", "send_like", "delete_msg"} {
+		if _, err := s.Call(context.Background(), bad, nil, time.Second); err == nil ||
+			!strings.Contains(err.Error(), "白名单") {
+			t.Fatalf("动作 %q 应被白名单拒绝，得到 %v", bad, err)
+		}
+	}
+	// 白名单内动作放行后应因"未连接"失败，而不是白名单错误
+	if _, err := s.Call(context.Background(), "get_group_list", nil, time.Second); err == nil ||
+		!strings.Contains(err.Error(), "未连接") {
+		t.Fatalf("白名单动作应通过校验（随后因未连接失败），得到 %v", err)
+	}
+}
+
+// TestSingleDestination 验证单目的地硬约束：SendGroupText 只允许发往 OnlyGroup。
+func TestSingleDestination(t *testing.T) {
+	s := New("", "")
+	s.Log = func(string, ...any) {}
+	s.OnlyGroup = "777"
+	if err := s.SendGroupText(context.Background(), "888", "x"); err == nil ||
+		!strings.Contains(err.Error(), "只允许发送到唯一目标群") {
+		t.Fatalf("跨群发送必须被拒绝，得到 %v", err)
+	}
+	// 目标正确时通过目的地校验，向外失败于"未连接"
+	if err := s.SendGroupText(context.Background(), "777", "x"); err == nil ||
+		!strings.Contains(err.Error(), "未连接") {
+		t.Fatalf("目标群正确时应通过目的地校验（随后因未连接失败），得到 %v", err)
+	}
+	// OnlyGroup 未配置时任何发送都不允许
+	s2 := New("", "")
+	if err := s2.SendGroupText(context.Background(), "777", "x"); err == nil {
+		t.Fatal("OnlyGroup 未配置时必须拒绝一切发送")
 	}
 }

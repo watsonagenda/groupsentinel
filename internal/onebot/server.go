@@ -1,7 +1,12 @@
 // Package onebot 实现 OneBot 11 反向 WebSocket 接入。
 //
-// 协议端（LLOneBot / Lagrange.OneBot 等）作客户端连入本服务；本模块只做三件事：
-// 收群消息、收主号私聊命令、向指定群转发。没有任何好友/群管理接口暴露。
+// 协议端（LLOneBot / Lagrange.OneBot 等）作客户端连入本服务。
+//
+// 能力红线（写死在代码里，是本项目安全模型的一部分）：
+//   - 只收群消息：私聊事件一律忽略，代码里不存在任何私聊应答能力；
+//   - 只向唯一目标群发送：SendGroupText 强制校验 Server.OnlyGroup；
+//   - OneBot 动作白名单：只允许 send_group_msg / get_group_info / get_group_list，
+//     私聊、加好友、踢人、禁言等动作在 Call 层直接拒绝。
 package onebot
 
 import (
@@ -84,9 +89,12 @@ func ExtractText(ev Event) string {
 }
 
 type Server struct {
-	Token  string
+	Token string
+	// Master 只用于识别"谁有权在目标群里发命令"（发送者 QQ 号），不是私聊通道。
 	Master string
-	Log    func(string, ...any)
+	// OnlyGroup 是唯一允许外发的目标群号；SendGroupText 会强制校验。
+	OnlyGroup string
+	Log       func(string, ...any)
 
 	Messages chan model.Message
 	Commands chan string
@@ -212,18 +220,34 @@ func (s *Server) onFrame(data []byte) {
 			s.dropped.Add(1)
 			s.Log("消息队列已满，丢弃一条（%s）", ev.GroupID.String())
 		}
-	case "private":
-		if ev.UserID.String() == s.Master {
+		// 命令入口只有这一处：目标群内、主号本人发送的文本。
+		// 命令回复同样只发回这个群——群哨没有任何私聊出口。
+		if s.Master != "" && s.OnlyGroup != "" &&
+			ev.GroupID.String() == s.OnlyGroup && ev.UserID.String() == s.Master {
 			select {
 			case s.Commands <- text:
 			default:
 			}
 		}
+	case "private":
+		// 能力红线：私聊事件一律丢弃，不解析、不回复。
+		return
 	}
+}
+
+// allowedActions 是 OneBot 动作白名单：本项目只用到这三个。
+// 私聊、加好友、踢人、禁言、撤回等动作在 Call 层直接拒绝——代码里没有出口。
+var allowedActions = map[string]bool{
+	"send_group_msg": true,
+	"get_group_info": true,
+	"get_group_list": true,
 }
 
 // Call 通过同一条连接调用 OneBot API 并等待回执（带超时）。
 func (s *Server) Call(ctx context.Context, action string, params map[string]any, timeout time.Duration) (json.RawMessage, error) {
+	if !allowedActions[action] {
+		return nil, fmt.Errorf("动作 %q 不在能力白名单内（本项目只允许接收群消息并转发到唯一目标群）", action)
+	}
 	conn := s.connLocked()
 	if conn == nil {
 		return nil, errors.New("协议端未连接")
@@ -336,8 +360,12 @@ func (s *Server) GroupList(ctx context.Context) ([]GroupRef, error) {
 	return out, nil
 }
 
-// SendGroupText 向指定群发送文本（fire-and-forget，不等 echo）。
+// SendGroupText 向唯一目标群发送文本（fire-and-forget，不等 echo）。
+// 单目的地硬约束：目标不是 OnlyGroup 时直接拒绝，防止任何代码路径把消息发到别的群。
 func (s *Server) SendGroupText(ctx context.Context, group, text string) error {
+	if s.OnlyGroup == "" || group != s.OnlyGroup {
+		return fmt.Errorf("拒绝发送到群 %q：只允许发送到唯一目标群 %q", group, s.OnlyGroup)
+	}
 	conn := s.connLocked()
 	if conn == nil {
 		return errors.New("协议端未连接")
@@ -359,31 +387,9 @@ func (s *Server) SendGroupText(ctx context.Context, group, text string) error {
 	return conn.WriteJSON(payload)
 }
 
-// SendPrivateText 向主号回送命令结果。
-func (s *Server) SendPrivateText(ctx context.Context, user, text string) error {
-	conn := s.connLocked()
-	if conn == nil {
-		return errors.New("协议端未连接")
-	}
-	uid, err := strconv.ParseInt(user, 10, 64)
-	if err != nil {
-		uid = 0
-	}
-	params := map[string]any{"message": []map[string]any{{"type": "text", "data": map[string]string{"text": text}}}}
-	if uid != 0 {
-		params["user_id"] = uid
-	} else {
-		params["user_id"] = user
-	}
-	payload := map[string]any{"action": "send_private_msg", "params": params}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	return conn.WriteJSON(payload)
-}
-
 func (s *Server) connLocked() *websocket.Conn {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.conn
 }
+

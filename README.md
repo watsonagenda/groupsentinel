@@ -25,10 +25,11 @@
 群哨刻意做成一个能力很窄的工具，这是它的设计目标而非疏漏：
 
 - **只监控白名单群**：`rules.group_allowlist` 为空拒绝启动。
-- **只转发到一个目标群**：`sink.group_id` 为空拒绝启动；代码里没有"转发到任意群"的入口。
-- **没有一对一私聊自动化**：不监听他人私聊、不自动应答、不加好友、不踢人不禁言，这些 API 不存在。
+- **只转发到一个目标群**：`sink.group_id` 为空拒绝启动；`SendGroupText` 对任何其他群直接拒绝——单目的地是函数内的硬校验，不是配置建议（有测试锁死）。
+- **私聊能力不存在**：协议端上报的私聊事件一律丢弃（包括主号）；`send_private_msg` 不在动作白名单内，加好友、踢人、禁言、撤回等 OneBot 动作在 `Call` 层直接拒绝。动作白名单只有三个：`send_group_msg`、`get_group_info`、`get_group_list`。
+- **命令只有一个入口**：目标群内、主号本人发送的文本（按 QQ 号识别），回复也只发回该目标群。
 - **不碰链接**：不解析、不改写、不生成任何推广链接。
-- **演练模式**：`sink.dry_run` 缺省 `true`，只记日志不外发，确认后才手动关闭。
+- **演练模式**：`sink.dry_run` 缺省 `true`，任何外发（含命令回复与日报）都只写日志，确认后才手动关闭。
 - **限流**：目标群每小时 `max_per_hour`、每日 `daily_cap` 双上限。
 
 这套约束把"监控-过滤-推送到自留地"和滥用的原语（一对一自动应答、群发、链接洗白）隔开。
@@ -39,12 +40,12 @@
 1. 准备协议端：LLOneBot 或 Lagrange.OneBot，登录你的小号，配反向 WS 指向 `ws://<机器IP>:8091`。
    （NTQQ 协议端实际以 Windows/Linux 为主；macOS 上用 Docker 跑协议端，群哨本体是三平台原生编译的。）
 2. 下载 `qunshao`（Release 页有 linux/windows/macos-amd64/arm64 四件套）或自行编译。
-3. `qunshao init -c config.yaml`，填写 `account.master_qq`、`rules.group_allowlist`、`sink.group_id`、
-   `llm.*`（任何 OpenAI 兼容接口；分类任务不需要聪明模型，便宜快速的就够）。
+3. `qunshao init -c config.yaml`，填写 `rules.group_allowlist`、`sink.group_id`、`llm.*`
+   （任何 OpenAI 兼容接口；分类任务不需要聪明模型，便宜快速的就够）；想用群内命令纠正判定时再填 `account.master_qq`。
 4. `qunshao run -c config.yaml`，保持 `dry_run: true` 先跑几天，用 `状态`/`日报` 看判定质量。
 5. 满意后把 `sink.dry_run` 改为 `false`，重要消息开始流进你的目标群。
 
-## 命令（私聊发给群哨）
+## 命令（在目标群内由主号账号发送）
 
 | 命令 | 作用 |
 | --- | --- |
@@ -85,3 +86,4 @@ go mod tidy && go build ./... && go vet ./... && go test ./... -race -count=1
 
 仅供个人学习与研究。使用协议端登录须自行承担账号风险，请只监控你本人所在、有权接收内容的群，
 并遵守平台服务协议与当地法律法规。作者不对任何滥用行为负责。
+
