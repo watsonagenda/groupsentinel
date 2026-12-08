@@ -32,4 +32,16 @@ func TestInitTemplateLoads(t *testing.T) {
 	if !strings.Contains(template, "REPLACE_WITH_SINK_GROUP") {
 		t.Fatal("模板应提示替换目标群")
 	}
+	if !strings.Contains(template, "REPLACE_WITH_ACCESS_TOKEN") {
+		t.Fatal("模板应带随机 token 占位（init 时替换）")
+	}
+	if !strings.Contains(template, "webui:") || !strings.Contains(template, "train:") {
+		t.Fatal("模板应包含 webui / train 配置节")
+	}
+	if cfg.Source.AccessToken != "REPLACE_WITH_ACCESS_TOKEN" {
+		t.Fatalf("模板 token 占位不对：%q", cfg.Source.AccessToken)
+	}
+	if cfg.WebUI.Port != 8092 || cfg.Train.TargetCount != 400 || cfg.Train.MinConfirmed != 30 {
+		t.Fatalf("webui/train 默认值不对：%+v %+v", cfg.WebUI, cfg.Train)
+	}
 }
