@@ -77,13 +77,16 @@ export async function render(main) {
           toast('设置已保存');
         } catch (e) {
           if (e.status === 400 && /二次确认/.test(e.message)) {
-            const what = /目标群/.test(e.message) ? '更换唯一目标群' : '关闭演练模式';
+            // 两种 400 文案都含「目标群」，必须按「演练」区分，否则关闭演练
+            // 会被误当成换目标群，确认后带错标志、弹窗循环打不开。
+            const isDry = /演练/.test(e.message);
+            const what = isDry ? '关闭演练模式' : '更换唯一目标群';
             const ok = await modal(`确认${what}？`, e.message, [
               { label: '取消', value: null, kind: 'ghost' },
               { label: '确认', value: 'ok', kind: 'danger' },
             ]);
             if (ok === 'ok') {
-              await send(/目标群/.test(e.message) ? { confirm_sink_change: true } : { confirm_disable_dry_run: true });
+              await send(isDry ? { confirm_disable_dry_run: true } : { confirm_sink_change: true });
             }
             return;
           }
