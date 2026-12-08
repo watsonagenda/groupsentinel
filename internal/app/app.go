@@ -38,14 +38,6 @@ func Run(cfgPath string) error {
 	if err != nil {
 		return err
 	}
-	if recs, rerr := st.Rules(); rerr == nil {
-		for _, r := range recs {
-			if err := engine.AddExtra(r.Kind, r.Pattern); err != nil {
-				log.Printf("跳过无效动态规则 %q: %v", r.Pattern, err)
-			}
-		}
-	}
-
 	var classifier llm.Classifier
 	if cfg.LLM.Provider == "off" {
 		classifier = llm.Off{}
@@ -73,6 +65,17 @@ func Run(cfgPath string) error {
 			return fmt.Sprintf("协议端队列满丢弃 %d 条（可调大或扩容）", dropped)
 		}
 		return ""
+	}
+	// 恢复历史标注与消息窗口：few-shot 与规则重启后不应丢失
+	if labels, lerr := st.Labels(); lerr == nil {
+		pl.LoadLabels(labels)
+	}
+	pl.LoadHistory(st.RecentMessages(5000))
+	if prof, ok, _ := st.LoadProfile(); ok && strings.TrimSpace(prof) != "" {
+		pl.SetProfile(prof)
+	}
+	if err := pl.ReloadDynamicRules(); err != nil {
+		log.Printf("动态规则加载失败：%v", err)
 	}
 
 	if cfg.Sink.DryRun {
