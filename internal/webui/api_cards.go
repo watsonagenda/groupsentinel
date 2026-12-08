@@ -11,6 +11,17 @@ import (
 
 // ---------- 消息卡片 ----------
 
+// allowSet 返回当前监控白名单的群号集合。看板、待定队列与效果检查只展示白名单内的群：
+// 即便历史数据里留有旧版本（v0.2 之前白名单只是判定门槛、不是存储门槛）遗留的其他群消息，
+// 面板也不会把它们展示出来——「只监控指定群」在显示层的兜底。
+func (s *Server) allowSet() map[string]bool {
+	m := make(map[string]bool, len(s.o.Cfg.Rules.GroupAllowlist))
+	for _, id := range s.o.Cfg.Rules.GroupAllowlist {
+		m[id] = true
+	}
+	return m
+}
+
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit := 300
@@ -59,6 +70,16 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 		}
 		records = filtered
 	}
+	{
+		allow := s.allowSet()
+		kept := make([]store.Record, 0, len(records))
+		for _, rec := range records {
+			if allow[rec.GroupID] {
+				kept = append(kept, rec)
+			}
+		}
+		records = kept
+	}
 	_, verdicts := s.o.Store.Snapshot()
 	labels := s.o.Store.LatestLabels()
 	laneFilter := q.Get("lane")
@@ -90,9 +111,13 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePending(w http.ResponseWriter, r *http.Request) {
 	records, verdicts := s.o.Store.Snapshot()
 	labels := s.o.Store.LatestLabels()
+	allow := s.allowSet()
 	cards := make([]Card, 0, 30)
 	for i := len(records) - 1; i >= 0 && len(cards) < 30; i-- {
 		rec := records[i]
+		if !allow[rec.GroupID] {
+			continue
+		}
 		v, hasV := verdicts[rec.Seq]
 		if !hasV || !v.Uncertain || v.Mode == "train" {
 			continue
