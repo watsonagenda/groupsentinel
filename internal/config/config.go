@@ -32,7 +32,7 @@ type Digest struct {
 }
 
 type Account struct {
-	MasterQQ string `yaml:"master_qq"` // 接收命令与日报的 QQ
+	MasterQQ string `yaml:"master_qq"` // 主号 QQ：识别"目标群里哪条命令是你发的"；群哨没有私聊通道，留空则禁用命令
 	BotQQ    string `yaml:"bot_qq"`    // 协议端登录的小号，仅作记录
 }
 
