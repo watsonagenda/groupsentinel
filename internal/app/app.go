@@ -14,11 +14,13 @@ import (
 
 	"github.com/watsonagenda/groupsentinel/internal/config"
 	"github.com/watsonagenda/groupsentinel/internal/llm"
+	"github.com/watsonagenda/groupsentinel/internal/model"
 	"github.com/watsonagenda/groupsentinel/internal/onebot"
 	"github.com/watsonagenda/groupsentinel/internal/pipeline"
 	"github.com/watsonagenda/groupsentinel/internal/rules"
 	"github.com/watsonagenda/groupsentinel/internal/sink"
 	"github.com/watsonagenda/groupsentinel/internal/store"
+	"github.com/watsonagenda/groupsentinel/internal/train"
 )
 
 // Run 启动常驻服务，阻塞到收到中断信号。
@@ -78,6 +80,11 @@ func Run(cfgPath string) error {
 		log.Printf("动态规则加载失败：%v", err)
 	}
 
+	// 采样训练：会话状态机 + 入库打标 + 到量/超时自动结束
+	tm := train.NewManager(st, cfg.Train)
+	pl.TrainSessionFor = func(model.Message) string { return tm.ActiveSessionID() }
+	pl.OnIngest = func(int64) { tm.NoteIngest() }
+
 	if cfg.Sink.DryRun {
 		log.Printf("演练模式：判定结果只记录不外发；确认后把 sink.dry_run 改为 false 才真正转发")
 	}
@@ -95,6 +102,7 @@ func Run(cfgPath string) error {
 	go consume(ctx, cfg, server, pl)
 	go flushLoop(ctx, pl)
 	go digestLoop(ctx, cfg, pl, server)
+	go trainTick(ctx, tm)
 
 	<-ctx.Done()
 	log.Printf("收到退出信号，正在收尾")
@@ -149,6 +157,20 @@ func sendToSink(ctx context.Context, cfg *config.Config, server *onebot.Server, 
 	}
 	if err := server.SendGroupText(ctx, cfg.Sink.GroupID, text); err != nil {
 		log.Printf("发送到目标群失败：%v", err)
+	}
+}
+
+// trainTick 每 30 秒检查采样会话是否到时间（条数由 OnIngest 实时计数）。
+func trainTick(ctx context.Context, tm *train.Manager) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			tm.Tick(now)
+		}
 	}
 }
 
