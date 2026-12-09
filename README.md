@@ -80,6 +80,37 @@
 设置页保存的修改写入 `config.overrides.yaml`（覆盖 `config.yaml`，
 优先级：默认值 < config.yaml < 覆盖层 < 环境变量），重启 qunshao 生效。
 
+## 一个软件：`qunshao app`（v0.3）
+
+把「协议端 + 模型代理 + 群哨」装进一个进程来管：**打开就是整条链路，关掉就是彻底关闭**。
+
+- `app.companions` 按顺序声明伴随进程（命令、工作目录、日志、健康判定方式
+  `process` / `tcp` / `onebot`）；
+- 运行中每 10 秒巡检一次：进程没了就重启；`tcp` 端口断监听、`onebot` 协议端离线
+  超过宽限也会重启对应进程，把链路补起来；
+- 自动重启有指数退避与时间窗上限（默认 30 分钟最多 5 次），超限暂停并明确写日志——
+  不会出现崩溃循环把机器拖垮；
+- 退出（Ctrl-C / 关闭桌面壳）时逆序停止全部伴随进程：先 SIGTERM 整个进程组，
+  超时 SIGKILL，并兜底回收子孙进程——**不留孤儿、不留无头进程**；
+- 监督器被强杀时，下次启动会用 `data/app_state.json` 里记录的 PID + 命令行核对并
+  清理上一轮残留；`qunshao app -c config.yaml --cleanup` 可以只做清理；
+- macOS 桌面壳：`packaging/macos/build_app.sh` 生成「群哨.app」——双击打开整条链路，
+  ⌘Q / 右键退出即全部关闭。
+
+```yaml
+app:
+  companions:
+    - name: proxy
+      command: ["node", "proxy.mjs"]
+      dir: "~/groupsentinel-test/llm-proxy"
+      port: 8788
+    - name: qq
+      command: ["/Applications/QQ.app/Contents/MacOS/QQ", "--no-sandbox", "-q", "123456"]
+      dir: "~/groupsentinel-test/napcat-mac"
+      health: onebot
+  restart: {max_restarts: 5, window_minutes: 30}
+```
+
 ## 命令（在目标群内由主号账号发送）
 
 | 命令 | 作用 |
@@ -96,6 +127,8 @@
 `labels.ndjson`、`rules.ndjson`、`analysis.ndjson`，外加 `train_session.json`（训练会话状态）、
 `profile.md`（个性化画像）、`webui_token`（面板登录令牌）。纯文本、可人工检视、可随时备份或删除；
 删除 `analysis.ndjson` 与 `profile.md` 即回到「没学过」的状态。
+`qunshao app` 模式另有 `app_state.json`（受管子进程 PID，异常退出后据此清理）、
+`app.pid`（监督器 pid）与 `app-logs/`（伴随进程日志，按 8MB 滚动）。
 
 ## 关于"在 GitHub 虚拟机里跑"
 
@@ -109,6 +142,8 @@ VM 是临时的，协议端需要长连接和稳定登录态；GitHub 数据中�
 - [x] v0.1：群监控、规则+模型分级、日报、反馈闭环、安全约束
 - [x] v0.2：本地面板（看板/配置/审阅/规则）、看板自动分类+全局拖拽纠错+效果检查（一致率、混淆矩阵、
   漏报/误报样例）、采样训练闭环（四泳道确认 → 画像与规则提炼 → 回放验证）、「拿不准」队列、规则助理
+- [x] v0.3：`qunshao app` 一个软件模式——伴随进程受管、断链自动修复（退避+次数上限）、
+  退出进程组回收零残留、异常残留启动自清、macOS 桌面壳
 - [ ] 图片消息内容送模型、合并转发展开
 - [ ] 其他消息来源（默认同样只监控白名单）
 

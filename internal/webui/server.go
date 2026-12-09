@@ -67,6 +67,7 @@ type Options struct {
 	Dropped   func() int64
 	Version   string
 	StartedAt time.Time
+	AppStatus func() any // 「一个软件」模式下伴随进程的即时状态（可空）
 }
 
 type Server struct {

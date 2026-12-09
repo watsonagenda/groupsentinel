@@ -34,6 +34,7 @@ type statusResp struct {
 	LLMModel        string         `json:"llm_model,omitempty"`
 	WebUIHost       string         `json:"webui_host"`
 	WebUIPort       int            `json:"webui_port"`
+	App             any            `json:"app,omitempty"` // 「一个软件」模式的伴随进程状态
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +97,16 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		LLMModel:        cfg.LLM.Model,
 		WebUIHost:       cfg.WebUI.Host,
 		WebUIPort:       cfg.WebUI.Port,
+		App:             appStatus(s.o.AppStatus),
 	})
+}
+
+// appStatus 安全地取伴随进程状态（未启用 app 模式时返回 nil，字段省略）。
+func appStatus(f func() any) any {
+	if f == nil {
+		return nil
+	}
+	return f()
 }
 
 func (s *Server) trainView() trainView {

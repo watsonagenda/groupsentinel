@@ -3,12 +3,14 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -24,21 +26,53 @@ import (
 	"github.com/watsonagenda/groupsentinel/internal/rules"
 	"github.com/watsonagenda/groupsentinel/internal/sink"
 	"github.com/watsonagenda/groupsentinel/internal/store"
+	"github.com/watsonagenda/groupsentinel/internal/supervisor"
 	"github.com/watsonagenda/groupsentinel/internal/train"
 	"github.com/watsonagenda/groupsentinel/internal/webui"
 )
 
 // version 是管理面板展示的版本号；发版时随 tag 更新。
-const version = "0.2.5"
+const version = "0.3.0"
+
+// runOpts 是三种启动方式的差异开关。
+type runOpts struct {
+	forceWebUI bool // 容忍未配置项，强制打开管理面板
+	appMode    bool // 「一个软件」模式：代管伴随进程，开关即整条链路
+}
 
 // Run 启动常驻服务，阻塞到收到中断信号。
-func Run(cfgPath string) error { return run(cfgPath, false) }
+func Run(cfgPath string) error { return run(cfgPath, runOpts{}) }
 
 // RunWebUI 启动常驻服务并强制打开管理面板（qunshao webui 的入口）：
 // 首次配置可以缺失项容忍，登录后在面板里补齐。
-func RunWebUI(cfgPath string) error { return run(cfgPath, true) }
+func RunWebUI(cfgPath string) error { return run(cfgPath, runOpts{forceWebUI: true}) }
 
-func run(cfgPath string, forceWebUI bool) error {
+// RunApp 启动「一个软件」模式：群哨 + 伴随进程（协议端、模型代理）一起受管。
+// 打开 = 全链运行并在断链时自动补起；退出 = 全部停止，不留后台进程。
+func RunApp(cfgPath string) error { return run(cfgPath, runOpts{forceWebUI: true, appMode: true}) }
+
+// RunAppCleanup 只清理上一次异常退出遗留的伴随进程，然后退出
+// （qunshao app --cleanup）。
+func RunAppCleanup(cfgPath string) error {
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return err
+	}
+	statePath := filepath.Join(cfg.Storage.Path, "app_state.json")
+	pidPath := filepath.Join(cfg.Storage.Path, "app.pid")
+	killed, err := supervisor.CleanupStale(statePath, pidPath, log.Printf)
+	if err != nil {
+		if errors.Is(err, supervisor.ErrAlreadyRunning) {
+			return errors.New("群哨 app 正在运行中，无需清理；请先退出它")
+		}
+		return err
+	}
+	fmt.Printf("清理完成：结束了 %d 个残留进程\n", killed)
+	return nil
+}
+
+func run(cfgPath string, opt runOpts) error {
+	forceWebUI := opt.forceWebUI
 	var (
 		cfg *config.Config
 		err error
@@ -60,6 +94,30 @@ func run(cfgPath string, forceWebUI bool) error {
 			return err
 		}
 	}
+	// 「一个软件」模式：先清理上一次异常退出遗留的伴随进程，再装配监督器。
+	var (
+		sup        *supervisor.Supervisor
+		statePath  string
+		companions []supervisor.Companion
+	)
+	if opt.appMode {
+		statePath = filepath.Join(cfg.Storage.Path, "app_state.json")
+		pidPath := filepath.Join(cfg.Storage.Path, "app.pid")
+		killed, cerr := supervisor.CleanupStale(statePath, pidPath, log.Printf)
+		if cerr != nil {
+			if errors.Is(cerr, supervisor.ErrAlreadyRunning) {
+				return errors.New("群哨 app 已在运行（同一份数据目录），无需重复启动")
+			}
+			log.Printf("[app] 残留清理失败（继续启动）：%v", cerr)
+		} else if killed > 0 {
+			log.Printf("[app] 已清理上一轮残留进程 %d 个", killed)
+		}
+		companions, err = appCompanions(cfg, cfgPath)
+		if err != nil {
+			return err
+		}
+	}
+
 	st, err := store.Open(cfg.Storage.Path)
 	if err != nil {
 		return err
@@ -83,6 +141,23 @@ func run(cfgPath string, forceWebUI bool) error {
 	server := onebot.New(cfg.Source.AccessToken, cfg.Account.MasterQQ)
 	server.OnlyGroup = cfg.Sink.GroupID // 单目的地硬约束：所有外发只允许进入这个群
 	server.Log = log.Printf
+
+	if opt.appMode {
+		sup = supervisor.New(supervisor.Options{
+			Companions: companions,
+			Policy: supervisor.Policy{
+				Window:      time.Duration(cfg.App.Restart.WindowMinutes) * time.Minute,
+				MaxRestarts: cfg.App.Restart.MaxRestarts,
+				MinBackoff:  time.Duration(cfg.App.Restart.MinBackoffSeconds) * time.Second,
+				MaxBackoff:  time.Duration(cfg.App.Restart.MaxBackoffSeconds) * time.Second,
+			},
+			StatePath:         statePath,
+			PIDPath:           filepath.Join(cfg.Storage.Path, "app.pid"),
+			Log:               log.Printf,
+			ProtocolConnected: server.Connected,
+		})
+		log.Printf("[app] 一个软件模式：%d 个伴随进程受管；退出本进程即全部关闭", len(companions))
+	}
 
 	sk := &sink.Sink{
 		GroupID:    cfg.Sink.GroupID,
@@ -123,6 +198,10 @@ func run(cfgPath string, forceWebUI bool) error {
 	// 管理面板：默认只监听 127.0.0.1；失败不影响核心转发
 	var ws *webui.Server
 	if cfg.WebUIEnabled() {
+		var appStatus func() any
+		if sup != nil {
+			appStatus = func() any { return sup.Status() }
+		}
 		if panel, werr := webui.New(webui.Options{
 			CfgPath:   cfgPath,
 			Cfg:       cfg,
@@ -136,6 +215,7 @@ func run(cfgPath string, forceWebUI bool) error {
 			Dropped:   server.Dropped,
 			Version:   version,
 			StartedAt: time.Now(),
+			AppStatus: appStatus,
 		}); werr != nil {
 			log.Printf("管理面板初始化失败（核心转发不受影响）：%v", werr)
 		} else {
@@ -150,10 +230,12 @@ func run(cfgPath string, forceWebUI bool) error {
 				if tok, terr := webui.LoadOrCreateToken(st.Dir()); terr == nil {
 					u := panel.URL() + "#token=" + url.QueryEscape(tok)
 					fmt.Println("管理面板：" + u)
-					go func() {
-						time.Sleep(400 * time.Millisecond)
-						openBrowser(u)
-					}()
+					if !opt.appMode || cfg.OpenBrowserEnabled() {
+						go func() {
+							time.Sleep(400 * time.Millisecond)
+							openBrowser(u)
+						}()
+					}
 				}
 			}
 		}
@@ -178,19 +260,32 @@ func run(cfgPath string, forceWebUI bool) error {
 	go digestLoop(ctx, cfg, pl, server)
 	go trainTick(ctx, tm)
 
+	// 核心监听先就位，再按配置顺序拉起伴随进程（协议端反向 WS 连回来即可用）。
+	if sup != nil {
+		sup.StartAll()
+		go sup.Run(ctx)
+	}
+
 	<-ctx.Done()
 	log.Printf("收到退出信号，正在收尾")
+	if sup != nil {
+		sup.BeginShutdown()
+		sup.StopByHealth(supervisor.HealthOneBot) // 先停消息来源（协议端）
+	}
 	if ws != nil {
 		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = ws.Shutdown(sctx)
 		cancel()
 	}
-	// 把缓冲里剩余的判定跑完（训练数据不会因此外发）
+	// 把缓冲里剩余的判定跑完（训练数据不会因此外发）——此时模型代理仍在运行。
 	fctx, fcancel := context.WithTimeout(context.Background(), 5*time.Second)
 	if err := pl.Flush(fctx); err != nil {
 		log.Printf("收尾判定失败：%v", err)
 	}
 	fcancel()
+	if sup != nil {
+		sup.StopAll() // 余下伴随进程（如模型代理）最后关闭
+	}
 	return nil
 }
 
@@ -359,4 +454,71 @@ func shouldFireDigest(now time.Time, hour, minute int, lastDay string) bool {
 		return false
 	}
 	return lastDay != now.Format("2006-01-02")
+}
+
+// appCompanions 把配置里的伴随进程转成监督器条目；dir / log 支持 ~。
+func appCompanions(cfg *config.Config, cfgPath string) ([]supervisor.Companion, error) {
+	baseDir, _ := filepath.Abs(filepath.Dir(cfgPath))
+	out := make([]supervisor.Companion, 0, len(cfg.App.Companions))
+	seen := make(map[string]bool, len(cfg.App.Companions))
+	for _, c := range cfg.App.Companions {
+		if !c.EnabledValue() {
+			continue
+		}
+		if c.Name == "" {
+			return nil, errors.New("app.companions 存在缺少 name 的条目")
+		}
+		if seen[c.Name] {
+			return nil, fmt.Errorf("app.companions 名称重复：%s", c.Name)
+		}
+		seen[c.Name] = true
+		if len(c.Command) == 0 {
+			return nil, fmt.Errorf("app.companions.%s.command 为空", c.Name)
+		}
+		health := supervisor.Health(c.Health)
+		switch health {
+		case "", supervisor.HealthProcess, supervisor.HealthTCP, supervisor.HealthOneBot:
+		default:
+			return nil, fmt.Errorf("app.companions.%s.health 无效：%q（可选 process/tcp/onebot）", c.Name, c.Health)
+		}
+		logPath := c.Log
+		if logPath == "" {
+			logPath = filepath.Join(cfg.Storage.Path, "app-logs", c.Name+".log")
+		} else {
+			logPath = expandHome(logPath, baseDir)
+		}
+		out = append(out, supervisor.Companion{
+			Name:    c.Name,
+			Command: c.Command,
+			Dir:     expandHome(c.Dir, baseDir),
+			LogPath: logPath,
+			Port:    c.Port,
+			Health:  health,
+		})
+	}
+	return out, nil
+}
+
+// expandHome 展开 ~，并把相对路径解析到配置目录下（伴随进程的工作目录
+// 不该随启动时的 shell 位置漂移）。
+func expandHome(p, baseDir string) string {
+	if p == "" {
+		return ""
+	}
+	if p == "~" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return home
+		}
+		return p
+	}
+	if strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, p[2:])
+		}
+		return p
+	}
+	if filepath.IsAbs(p) || baseDir == "" {
+		return p
+	}
+	return filepath.Join(baseDir, p)
 }

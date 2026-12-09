@@ -5,6 +5,7 @@
 //	qunshao init -c config.yaml   # 生成配置模板
 //	qunshao webui -c config.yaml  # 启动服务并打开管理面板（首次配置向导）
 //	qunshao run -c config.yaml    # 启动常驻服务
+//	qunshao app -c config.yaml    # 「一个软件」模式：连同协议端/模型代理一起受管
 //	qunshao status -c config.yaml # 最近24小时统计
 //	qunshao digest -c config.yaml # 打印一份日报
 package main
@@ -90,6 +91,25 @@ train:
   target_hours: 168     # 或采样时长（小时），与条数先到为准
   max_count: 1000       # 条数硬上限
   min_confirmed: 30     # 允许分析的最少人工确认数
+
+app:
+  # 可选：把整条链路装进一个软件（qunshao app）。
+  # 打开 = 按顺序拉起下面的伴随进程并在断链时自动补起；退出 = 全部停止，零残留。
+  # open_browser: true
+  # companions:
+  #   - name: proxy            # 模型故障转移代理（可选）
+  #     command: ["node", "proxy.mjs"]
+  #     dir: "~/groupsentinel-test/llm-proxy"
+  #     port: 8788             # 本机 TCP 健康检查
+  #   - name: qq               # QQ + NapCat 协议端
+  #     command: ["/Applications/QQ.app/Contents/MacOS/QQ", "--no-sandbox", "-q", "123456"]
+  #     dir: "~/groupsentinel-test/napcat-mac"
+  #     health: onebot         # 以「协议端已连上群哨」为健康标准
+  # restart:                   # 自动补链的约束，防止崩溃循环
+  #   max_restarts: 5          # 30 分钟窗口内最多自动重启次数
+  #   window_minutes: 30
+  #   min_backoff_seconds: 2
+  #   max_backoff_seconds: 120
 `
 
 func main() {
@@ -100,6 +120,7 @@ func main() {
 	cmd := os.Args[1]
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	cfgPath := fs.String("c", "config.yaml", "配置文件路径")
+	cleanup := fs.Bool("cleanup", false, "app 模式：只清理上次运行遗留的伴随进程后退出")
 	_ = fs.Parse(os.Args[2:]) // 不解析的话 -c 永远不生效（v0.2 修复）
 	switch cmd {
 	case "init":
@@ -115,6 +136,16 @@ func main() {
 		}
 	case "webui":
 		if err := app.RunWebUI(*cfgPath); err != nil {
+			fatal(err)
+		}
+	case "app":
+		if *cleanup {
+			if err := app.RunAppCleanup(*cfgPath); err != nil {
+				fatal(err)
+			}
+			return
+		}
+		if err := app.RunApp(*cfgPath); err != nil {
 			fatal(err)
 		}
 	case "status", "digest":
@@ -172,6 +203,9 @@ func usage() {
   init    -c config.yaml   生成配置模板
   webui   -c config.yaml   启动服务并打开管理面板（浏览器里完成配置/采样训练）
   run     -c config.yaml   启动常驻服务
+  app     -c config.yaml   「一个软件」模式：连同协议端/模型代理一起受管
+                           （打开=全链运行并自动补链；退出=全部停止零残留）
+  app     -c config.yaml --cleanup   只清理上次运行遗留的伴随进程
   status  -c config.yaml   最近24小时统计
   digest  -c config.yaml   打印一份日报`)
 }
