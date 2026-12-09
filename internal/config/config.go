@@ -29,6 +29,7 @@ type Config struct {
 	Storage Storage `yaml:"storage"`
 	WebUI   WebUI   `yaml:"webui"`
 	Train   Train   `yaml:"train"`
+	App     App     `yaml:"app"`
 }
 
 type Digest struct {
@@ -103,6 +104,39 @@ type WebUI struct {
 func (c *Config) WebUIEnabled() bool {
 	return c.WebUI.Enabled == nil || *c.WebUI.Enabled
 }
+
+// App 是「一个软件」模式（qunshao app）的配置：把协议端、模型代理等
+// 伴随进程交给监督器代管——打开全部拉起并在断链时自动补起，退出全部关闭。
+type App struct {
+	OpenBrowser *bool          `yaml:"open_browser"` // 启动后打开管理面板（缺省 true）
+	Companions  []AppCompanion `yaml:"companions"`
+	Restart     AppRestart     `yaml:"restart"`
+}
+
+// AppCompanion 是一个伴随进程。
+type AppCompanion struct {
+	Name    string   `yaml:"name"`
+	Enabled *bool    `yaml:"enabled"` // 缺省 true
+	Command []string `yaml:"command"` // 命令与参数，如 ["node", "proxy.mjs"]
+	Dir     string   `yaml:"dir"`     // 工作目录，支持 ~；相对路径相对配置文件目录
+	Log     string   `yaml:"log"`     // 日志路径，缺省 <storage>/app-logs/<name>.log
+	Port    int      `yaml:"port"`    // >0 时按本机 TCP 端口做健康检查
+	Health  string   `yaml:"health"`  // process / tcp / onebot，缺省按 port 推断
+}
+
+// EnabledValue 报告伴随进程是否启用（缺省启用）。
+func (c AppCompanion) EnabledValue() bool { return c.Enabled == nil || *c.Enabled }
+
+// AppRestart 约束自动重启，防止崩溃循环拖垮机器。
+type AppRestart struct {
+	MaxRestarts       int `yaml:"max_restarts"`        // 窗口内最多自动重启次数（缺省 5）
+	WindowMinutes     int `yaml:"window_minutes"`      // 统计窗口（缺省 30 分钟）
+	MinBackoffSeconds int `yaml:"min_backoff_seconds"` // 退避起点（缺省 2 秒）
+	MaxBackoffSeconds int `yaml:"max_backoff_seconds"` // 退避上限（缺省 120 秒）
+}
+
+// OpenBrowserEnabled 报告 app 模式启动后是否自动打开管理面板（缺省打开）。
+func (c *Config) OpenBrowserEnabled() bool { return c.App.OpenBrowser == nil || *c.App.OpenBrowser }
 
 // Train 是采样训练模式的默认参数。
 type Train struct {
@@ -405,6 +439,21 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Train.MinConfirmed == 0 {
 		c.Train.MinConfirmed = 30
+	}
+	if c.App.Restart.MaxRestarts <= 0 {
+		c.App.Restart.MaxRestarts = 5
+	}
+	if c.App.Restart.WindowMinutes <= 0 {
+		c.App.Restart.WindowMinutes = 30
+	}
+	if c.App.Restart.MinBackoffSeconds <= 0 {
+		c.App.Restart.MinBackoffSeconds = 2
+	}
+	if c.App.Restart.MaxBackoffSeconds <= 0 {
+		c.App.Restart.MaxBackoffSeconds = 120
+	}
+	if c.App.Restart.MaxBackoffSeconds < c.App.Restart.MinBackoffSeconds {
+		c.App.Restart.MaxBackoffSeconds = c.App.Restart.MinBackoffSeconds
 	}
 }
 
