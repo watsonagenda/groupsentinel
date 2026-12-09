@@ -28,11 +28,12 @@ import (
 	"github.com/watsonagenda/groupsentinel/internal/store"
 	"github.com/watsonagenda/groupsentinel/internal/supervisor"
 	"github.com/watsonagenda/groupsentinel/internal/train"
+	"github.com/watsonagenda/groupsentinel/internal/verify"
 	"github.com/watsonagenda/groupsentinel/internal/webui"
 )
 
 // version 是管理面板展示的版本号；发版时随 tag 更新。
-const version = "0.3.0"
+const version = "0.4.0"
 
 // runOpts 是三种启动方式的差异开关。
 type runOpts struct {
@@ -138,6 +139,36 @@ func run(cfgPath string, opt runOpts) error {
 		analyzer = client
 	}
 
+	// 转发前核实（可选）：搜索 + 判定。判定默用主模型，可配 verify.llm 用便宜的第二个模型。
+	var verifier *verify.Service
+	if cfg.VerifyEnabled() {
+		searcher, verr := verify.NewSearcher(cfg.Verify.Search.Provider, cfg.Verify.Search.Endpoint,
+			cfg.Verify.Search.APIKey, cfg.VerifyTimeout())
+		if verr != nil {
+			return verr
+		}
+		var judge verify.Judge
+		if vl := cfg.Verify.LLM; vl != nil {
+			judge = llm.NewClientWithTimeouts(vl.BaseURL, vl.APIKey, vl.Model,
+				time.Duration(vl.TimeoutSeconds)*time.Second, time.Duration(vl.TimeoutSeconds)*time.Second)
+		} else if c, ok := classifier.(*llm.Client); ok {
+			judge = c
+		} else {
+			return errors.New("verify.enabled 需要可用的分类模型（或单独配置 verify.llm）")
+		}
+		verifier = verify.New(verify.Options{
+			Searcher:   searcher,
+			Judge:      judge,
+			MaxPerHour: cfg.Verify.MaxPerHour,
+			DailyCap:   cfg.Verify.DailyCap,
+			Timeout:    cfg.VerifyTimeout(),
+			MaxResults: cfg.Verify.MaxResults,
+			Log:        log.Printf,
+		})
+		log.Printf("[verify] 转发前核实已启用（%s，每小时最多 %d 次）；消息关键词会发送到搜索服务",
+			cfg.Verify.Search.Provider, cfg.Verify.MaxPerHour)
+	}
+
 	server := onebot.New(cfg.Source.AccessToken, cfg.Account.MasterQQ)
 	server.OnlyGroup = cfg.Sink.GroupID // 单目的地硬约束：所有外发只允许进入这个群
 	server.Log = log.Printf
@@ -169,6 +200,9 @@ func run(cfgPath string, opt runOpts) error {
 	}
 
 	pl := pipeline.New(cfg, st, engine, classifier, sk)
+	if verifier != nil {
+		pl.SetVerifier(verifier)
+	}
 	pl.Log = log.Printf
 	pl.ExtraStatus = func() string {
 		if dropped := server.Dropped(); dropped > 0 {

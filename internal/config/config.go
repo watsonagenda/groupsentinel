@@ -20,16 +20,56 @@ import (
 )
 
 type Config struct {
-	Account Account `yaml:"account"`
-	Source  Source  `yaml:"source"`
-	Rules   Rules   `yaml:"rules"`
-	LLM     LLM     `yaml:"llm"`
-	Sink    Sink    `yaml:"sink"`
-	Digest  Digest  `yaml:"digest"`
-	Storage Storage `yaml:"storage"`
-	WebUI   WebUI   `yaml:"webui"`
-	Train   Train   `yaml:"train"`
-	App     App     `yaml:"app"`
+	Account  Account  `yaml:"account"`
+	Source   Source   `yaml:"source"`
+	Rules    Rules    `yaml:"rules"`
+	LLM      LLM      `yaml:"llm"`
+	Activity Activity `yaml:"activity"`
+	Cluster  Cluster  `yaml:"cluster"`
+	Verify   Verify   `yaml:"verify"`
+	Sink     Sink     `yaml:"sink"`
+	Digest   Digest   `yaml:"digest"`
+	Storage  Storage  `yaml:"storage"`
+	WebUI    WebUI    `yaml:"webui"`
+	Train    Train    `yaml:"train"`
+	App      App      `yaml:"app"`
+}
+
+// Activity 是活动偏好策略：用户只看重「简单、能直接参与」的活动。
+// 直接领取 / 关键词搜索 / 简单预约 → 自动升级为转发；签到和要花钱/很复杂的活动 → 最多进日报。
+type Activity struct {
+	Enabled       *bool `yaml:"enabled"`        // 缺省 true：启用活动偏好策略
+	PromoteSimple *bool `yaml:"promote_simple"` // 缺省 true：简单活动即使模型只给 2 也升级为转发
+}
+
+// Cluster 让判定能看到同一发送者的较早消息（同一活动常被拆成几条发，如「水多水多」黑话）。
+type Cluster struct {
+	Enabled       *bool `yaml:"enabled"`        // 缺省 true
+	WindowSeconds int   `yaml:"window_seconds"` // 上文字脉窗口，缺省 600 秒
+}
+
+// Verify 是转发前的可选联网核实。默认关闭：开启后消息关键词会发送到搜索服务。
+type Verify struct {
+	Enabled        *bool        `yaml:"enabled"` // 缺省 false
+	Search         VerifySearch `yaml:"search"`
+	LLM            *VerifyLLM   `yaml:"llm"` // 可选：核实用第二个（便宜/免费）模型
+	MaxPerHour     int          `yaml:"max_per_hour"`
+	DailyCap       int          `yaml:"daily_cap"`
+	TimeoutSeconds int          `yaml:"timeout_seconds"`
+	MaxResults     int          `yaml:"max_results"`
+}
+
+type VerifySearch struct {
+	Provider string `yaml:"provider"` // bocha / zhipu / tavily
+	Endpoint string `yaml:"endpoint"` // 可选：覆盖预设 API 地址
+	APIKey   string `yaml:"api_key"`  // 建议环境变量 QUNSHAO_VERIFY_SEARCH_KEY
+}
+
+type VerifyLLM struct {
+	BaseURL        string `yaml:"base_url"`
+	APIKey         string `yaml:"api_key"`
+	Model          string `yaml:"model"`
+	TimeoutSeconds int    `yaml:"timeout_seconds"`
 }
 
 type Digest struct {
@@ -137,6 +177,25 @@ type AppRestart struct {
 
 // OpenBrowserEnabled 报告 app 模式启动后是否自动打开管理面板（缺省打开）。
 func (c *Config) OpenBrowserEnabled() bool { return c.App.OpenBrowser == nil || *c.App.OpenBrowser }
+
+// ActivityEnabled 报告活动偏好策略是否启用（缺省启用）。
+func (c *Config) ActivityEnabled() bool { return c.Activity.Enabled == nil || *c.Activity.Enabled }
+
+// ActivityPromoteEnabled 报告简单活动是否允许升级为转发（缺省允许）。
+func (c *Config) ActivityPromoteEnabled() bool {
+	return c.Activity.PromoteSimple == nil || *c.Activity.PromoteSimple
+}
+
+// ClusterEnabled 报告是否启用「同一发送者上文」聚类（缺省启用）。
+func (c *Config) ClusterEnabled() bool { return c.Cluster.Enabled == nil || *c.Cluster.Enabled }
+
+// VerifyEnabled 报告是否启用转发前核实（缺省关闭）。
+func (c *Config) VerifyEnabled() bool { return c.Verify.Enabled != nil && *c.Verify.Enabled }
+
+// VerifyTimeout 是单条核实（搜索 + 判定）的总超时。
+func (c *Config) VerifyTimeout() time.Duration {
+	return time.Duration(c.Verify.TimeoutSeconds) * time.Second
+}
 
 // Train 是采样训练模式的默认参数。
 type Train struct {
@@ -374,6 +433,12 @@ func applyEnv(c *Config) {
 	if v := strings.TrimSpace(os.Getenv("QUNSHAO_SOURCE_ACCESS_TOKEN")); v != "" {
 		c.Source.AccessToken = v
 	}
+	if v := strings.TrimSpace(os.Getenv("QUNSHAO_VERIFY_SEARCH_KEY")); v != "" {
+		c.Verify.Search.APIKey = v
+	}
+	if v := strings.TrimSpace(os.Getenv("QUNSHAO_VERIFY_LLM_API_KEY")); v != "" && c.Verify.LLM != nil {
+		c.Verify.LLM.APIKey = v
+	}
 }
 
 func (c *Config) applyDefaults() {
@@ -440,6 +505,24 @@ func (c *Config) applyDefaults() {
 	if c.Train.MinConfirmed == 0 {
 		c.Train.MinConfirmed = 30
 	}
+	if c.Cluster.WindowSeconds <= 0 {
+		c.Cluster.WindowSeconds = 600
+	}
+	if c.Verify.MaxPerHour <= 0 {
+		c.Verify.MaxPerHour = 10
+	}
+	if c.Verify.DailyCap <= 0 {
+		c.Verify.DailyCap = 50
+	}
+	if c.Verify.TimeoutSeconds <= 0 {
+		c.Verify.TimeoutSeconds = 12
+	}
+	if c.Verify.MaxResults <= 0 {
+		c.Verify.MaxResults = 5
+	}
+	if c.Verify.LLM != nil && c.Verify.LLM.TimeoutSeconds <= 0 {
+		c.Verify.LLM.TimeoutSeconds = c.Verify.TimeoutSeconds
+	}
 	if c.App.Restart.MaxRestarts <= 0 {
 		c.App.Restart.MaxRestarts = 5
 	}
@@ -485,6 +568,25 @@ func (c *Config) Validate() error {
 	}
 	if c.Train.TargetCount > c.Train.MaxCount {
 		return fmt.Errorf("train.target_count (%d) 超过 train.max_count (%d)", c.Train.TargetCount, c.Train.MaxCount)
+	}
+	if c.Cluster.WindowSeconds < 30 || c.Cluster.WindowSeconds > 86400 {
+		return fmt.Errorf("cluster.window_seconds 应在 30–86400 秒之间（当前 %d）", c.Cluster.WindowSeconds)
+	}
+	if c.VerifyEnabled() {
+		switch strings.ToLower(strings.TrimSpace(c.Verify.Search.Provider)) {
+		case "bocha", "zhipu", "tavily":
+		default:
+			return fmt.Errorf("verify.search.provider 无效：%q（可选 bocha / zhipu / tavily）", c.Verify.Search.Provider)
+		}
+		if strings.TrimSpace(c.Verify.Search.APIKey) == "" {
+			return errors.New("verify.search.api_key 未配置（可用环境变量 QUNSHAO_VERIFY_SEARCH_KEY）")
+		}
+		if c.LLM.Provider == "off" && c.Verify.LLM == nil {
+			return errors.New("verify.enabled 需要可用的分类模型，或单独配置 verify.llm")
+		}
+		if c.Verify.LLM != nil && (c.Verify.LLM.BaseURL == "" || c.Verify.LLM.APIKey == "" || c.Verify.LLM.Model == "") {
+			return errors.New("verify.llm 配置不完整：base_url / api_key / model 要么都填，要么整节删掉（用主模型核实）")
+		}
 	}
 	return nil
 }

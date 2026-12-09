@@ -1,0 +1,81 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func writeCfg(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestNewSectionDefaults(t *testing.T) {
+	cfg, err := Load(writeCfg(t, minimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.ActivityEnabled() || !cfg.ActivityPromoteEnabled() {
+		t.Fatal("活动策略应默认启用")
+	}
+	if !cfg.ClusterEnabled() {
+		t.Fatal("聚类应默认启用")
+	}
+	if cfg.VerifyEnabled() {
+		t.Fatal("核实应默认关闭")
+	}
+	if cfg.Cluster.WindowSeconds != 600 {
+		t.Fatalf("cluster.window_seconds 默认 600，得到 %d", cfg.Cluster.WindowSeconds)
+	}
+	if cfg.Verify.MaxPerHour != 10 || cfg.Verify.DailyCap != 50 ||
+		cfg.Verify.TimeoutSeconds != 12 || cfg.Verify.MaxResults != 5 {
+		t.Fatalf("verify 默认值不对：%+v", cfg.Verify)
+	}
+}
+
+const verifyBase = `
+rules:
+  group_allowlist: ["1"]
+sink:
+  group_id: "2"
+llm:
+  provider: off
+`
+
+func TestVerifyValidation(t *testing.T) {
+	cases := []struct {
+		name    string
+		extra   string
+		wantErr bool
+	}{
+		{"默认关闭不校验", "", false},
+		{"缺 provider", "verify:\n  enabled: true\n  search:\n    api_key: k\n", true},
+		{"provider 非法", "verify:\n  enabled: true\n  search:\n    provider: google\n    api_key: k\n", true},
+		{"缺 api_key", "verify:\n  enabled: true\n  search:\n    provider: bocha\n", true},
+		{"主模型 off 且无 verify.llm", "verify:\n  enabled: true\n  search:\n    provider: bocha\n    api_key: k\n", true},
+		{"verify.llm 不完整", "verify:\n  enabled: true\n  search:\n    provider: bocha\n    api_key: k\n  llm:\n    base_url: https://x/v1\n", true},
+		{"校验通过（verify.llm 完整）", "verify:\n  enabled: true\n  search:\n    provider: bocha\n    api_key: k\n  llm:\n    base_url: https://x/v1\n    api_key: k2\n    model: m\n", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Load(writeCfg(t, verifyBase+c.extra))
+			if c.wantErr && err == nil {
+				t.Fatal("应当报错但没有")
+			}
+			if !c.wantErr && err != nil {
+				t.Fatalf("不应报错：%v", err)
+			}
+		})
+	}
+}
+
+func TestClusterWindowValidation(t *testing.T) {
+	if _, err := Load(writeCfg(t, verifyBase+"cluster:\n  window_seconds: 10\n")); err == nil {
+		t.Fatal("窗口过小应当报错")
+	}
+}
