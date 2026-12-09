@@ -26,8 +26,22 @@ QS_ESC=$(printf '%s' "$QS_DIR" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
 cat > "$SRC" <<'APPLESCRIPT'
 on run
 	set qsDir to "__QS_DIR__"
-	do shell script "cd " & quoted form of qsDir & " && nohup ./qunshao app -c config.yaml >> app-console.log 2>&1 & echo started"
+	-- 注意：后台命令必须用 ( … & ) 且把 stdin/stdout/stderr 全部重定向。
+	-- do shell script 会等到它的输出管道 EOF 才返回；若后台子 shell 继承该管道，
+	-- on run 将永远不返回，Dock 退出事件也会跟着卡死（实测 AppleEvent -1712）。
+	do shell script "cd " & quoted form of qsDir & " && (nohup ./qunshao app -c config.yaml >> app-console.log 2>&1 < /dev/null &) && echo started"
 end run
+
+-- 脚本应用如果没有 idle 处理器，会在 on run 结束后自动退出（Dock 里
+-- 就没有「群哨」可退出）。返回一个间隔让它常驻，这个定时几乎不耗资源。
+on idle
+	return 30
+end idle
+
+-- 已经在运行时再次双击 / 打开，不重复拉起（Go 侧还有单实例守卫兜底）。
+on reopen
+	return
+end reopen
 
 on quit
 	try
@@ -44,7 +58,9 @@ sed -i '' "s|__QS_DIR__|$QS_ESC|g" "$SRC"
 
 mkdir -p "$TARGET_DIR"
 rm -rf "$APP"
-osacompile -o "$APP" "$SRC"
+# -s = stay-open：没有这个标志，applet 在 on run 结束后会自行退出，
+# 退出过程还会执行 on quit（把刚拉起的链路又关掉，实测复现）。
+osacompile -s -o "$APP" "$SRC"
 /usr/libexec/PlistBuddy -c "Add :LSMultipleInstancesProhibited bool true" "$APP/Contents/Info.plist" 2>/dev/null ||
 	/usr/libexec/PlistBuddy -c "Set :LSMultipleInstancesProhibited true" "$APP/Contents/Info.plist"
 
