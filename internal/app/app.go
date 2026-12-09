@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -14,11 +15,13 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/watsonagenda/groupsentinel/internal/analyze"
 	"github.com/watsonagenda/groupsentinel/internal/config"
+	"github.com/watsonagenda/groupsentinel/internal/desktop"
 	"github.com/watsonagenda/groupsentinel/internal/llm"
 	"github.com/watsonagenda/groupsentinel/internal/model"
 	"github.com/watsonagenda/groupsentinel/internal/onebot"
@@ -33,24 +36,119 @@ import (
 )
 
 // version 是管理面板展示的版本号；发版时随 tag 更新。
-const version = "0.4.0"
+const version = "0.5.0"
 
-// runOpts 是三种启动方式的差异开关。
+// Version 返回当前版本号（面板、日志共用）。
+func Version() string { return version }
+
+// runOpts 是各种启动方式的差异开关。
 type runOpts struct {
-	forceWebUI bool // 容忍未配置项，强制打开管理面板
-	appMode    bool // 「一个软件」模式：代管伴随进程，开关即整条链路
+	forceWebUI bool          // 容忍未配置项，强制打开管理面板
+	appMode    bool          // 「一个软件」模式：代管伴随进程，开关即整条链路
+	gui        bool          // 桌面窗口模式（不自动开浏览器，由窗口承载面板）
+	onPanel    func(url string) // 面板就绪时回调（GUI 用来拿带令牌的地址）
 }
 
 // Run 启动常驻服务，阻塞到收到中断信号。
-func Run(cfgPath string) error { return run(cfgPath, runOpts{}) }
+func Run(cfgPath string) error { return runCtx(context.Background(), cfgPath, runOpts{}) }
 
 // RunWebUI 启动常驻服务并强制打开管理面板（qunshao webui 的入口）：
 // 首次配置可以缺失项容忍，登录后在面板里补齐。
-func RunWebUI(cfgPath string) error { return run(cfgPath, runOpts{forceWebUI: true}) }
+func RunWebUI(cfgPath string) error {
+	return runCtx(context.Background(), cfgPath, runOpts{forceWebUI: true})
+}
 
 // RunApp 启动「一个软件」模式：群哨 + 伴随进程（协议端、模型代理）一起受管。
 // 打开 = 全链运行并在断链时自动补起；退出 = 全部停止，不留后台进程。
-func RunApp(cfgPath string) error { return run(cfgPath, runOpts{forceWebUI: true, appMode: true}) }
+func RunApp(cfgPath string) error {
+	return runCtx(context.Background(), cfgPath, runOpts{forceWebUI: true, appMode: true})
+}
+
+// RunAppGUI 启动「一个软件」模式并把管理面板装进原生窗口（仅 GUI 构建可用）。
+// 关闭窗口或 ⌘Q 都会触发同一套优雅退出（停止伴随进程、零残留）。
+func RunAppGUI(cfgPath string) error {
+	if !desktop.Available() {
+		return errors.New("当前版本不含桌面窗口（命令行构建）：请下载 macOS 的「群哨.app」，或改用 qunshao app 在浏览器里使用面板")
+	}
+	runtime.LockOSThread() // macOS 的窗口与事件循环必须跑在主线程
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	ready := make(chan string, 1)
+	finished := make(chan struct{})
+	var runErr error
+	go func() {
+		runErr = runCtx(ctx, cfgPath, runOpts{
+			forceWebUI: true,
+			appMode:    true,
+			gui:        true,
+			onPanel: func(u string) {
+				// 面板监听是在独立 goroutine 里建立的：等它真正可连再开窗口，
+				// 否则第一屏会是「连接被拒」。
+				go func() {
+					waitPanelReady(u, 5*time.Second)
+					select {
+					case ready <- u:
+					default:
+					}
+				}()
+			},
+		})
+		close(finished)
+	}()
+
+	var panelURL string
+	select {
+	case panelURL = <-ready:
+	case <-finished:
+		return runErr
+	case <-time.After(20 * time.Second):
+		cancel()
+		return errors.New("启动超时：20 秒内管理面板没有就绪，详见 app-console.log")
+	}
+
+	termOnce := sync.Once{}
+	werr := desktop.Run(panelURL, desktop.Options{
+		Title: "群哨 GroupSentinel",
+		OnTerminate: func() {
+			// Dock 右键退出 / ⌘Q：系统终止不会等我们，先同步把核心收尾做完。
+			termOnce.Do(cancel)
+			select {
+			case <-finished:
+			case <-time.After(8 * time.Second):
+			}
+		},
+	})
+	cancel()
+	if werr != nil {
+		<-finished
+		return werr
+	}
+	select {
+	case <-finished:
+		return runErr
+	case <-time.After(10 * time.Second):
+		return errors.New("窗口已关闭，但后台收尾超过 10 秒；请查看 app-console.log")
+	}
+}
+
+// waitPanelReady 轮询管理面板地址直到可连接（任何 HTTP 响应都算就绪），
+// 超时也返回——让窗口自己展示错误页，比白屏等待更有信息量。
+func waitPanelReady(u string, timeout time.Duration) {
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	deadline := time.Now().Add(timeout)
+	for {
+		resp, err := client.Get(u)
+		if err == nil {
+			resp.Body.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
 
 // RunAppCleanup 只清理上一次异常退出遗留的伴随进程，然后退出
 // （qunshao app --cleanup）。
@@ -72,7 +170,7 @@ func RunAppCleanup(cfgPath string) error {
 	return nil
 }
 
-func run(cfgPath string, opt runOpts) error {
+func runCtx(base context.Context, cfgPath string, opt runOpts) error {
 	forceWebUI := opt.forceWebUI
 	var (
 		cfg *config.Config
@@ -264,7 +362,10 @@ func run(cfgPath string, opt runOpts) error {
 				if tok, terr := webui.LoadOrCreateToken(st.Dir()); terr == nil {
 					u := panel.URL() + "#token=" + url.QueryEscape(tok)
 					fmt.Println("管理面板：" + u)
-					if !opt.appMode || cfg.OpenBrowserEnabled() {
+					if opt.onPanel != nil {
+						// 桌面窗口模式：把带令牌的地址交给窗口，不额外开浏览器。
+						opt.onPanel(u)
+					} else if !opt.gui && (!opt.appMode || cfg.OpenBrowserEnabled()) {
 						go func() {
 							time.Sleep(400 * time.Millisecond)
 							openBrowser(u)
@@ -275,11 +376,15 @@ func run(cfgPath string, opt runOpts) error {
 		}
 	}
 
+	if opt.gui && ws == nil {
+		return errors.New("桌面窗口需要管理面板，但面板没有启动成功（端口被占用？）")
+	}
+
 	if cfg.Sink.DryRun {
 		log.Printf("演练模式：判定结果只记录不外发；确认后把 sink.dry_run 改为 false 才真正转发")
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(base, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	go func() {

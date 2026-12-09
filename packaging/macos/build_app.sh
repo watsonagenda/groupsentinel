@@ -4,12 +4,11 @@
 #   ⌘Q / 右键「退出」 = 监督器收尾，全部伴随进程干净退出（零残留）。
 #
 # 用法：packaging/macos/build_app.sh [目标目录]
-#   缺省装到 ~/Applications；群哨部署目录可用 QUNSHAO_DIR 覆盖
-#   （缺省 ~/groupsentinel-test/qunshao，与运维手册一致）。
+#   缺省装到 ~/Applications；群哨部署目录可用 QUNSHAO_DIR 覆盖（缺省 ~/qunshao）。
 set -eu
 
 TARGET_DIR="${1:-$HOME/Applications}"
-QS_DIR="${QUNSHAO_DIR:-$HOME/groupsentinel-test/qunshao}"
+QS_DIR="${QUNSHAO_DIR:-$HOME/qunshao}"
 APP="$TARGET_DIR/群哨.app"
 
 if [ ! -x "$QS_DIR/qunshao" ]; then

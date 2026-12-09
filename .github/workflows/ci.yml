@@ -27,3 +27,27 @@ jobs:
           done
       - name: test
         run: go test ./... -race -count=1
+
+  gui-build:
+    # macOS 桌面窗口（WKWebView）无法交叉编译：单独在 macOS 上做一次构建+打包验证。
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: tidy
+        run: go mod tidy
+      - name: build-gui
+        env:
+          CGO_ENABLED: "1"
+        run: go build -tags gui -o dist/qunshao-gui ./cmd/qunshao
+      - name: package-app
+        env:
+          VERSION: "0.0.0"
+        run: |
+          chmod +x packaging/macos/build_gui_app.sh
+          packaging/macos/build_gui_app.sh dist/qunshao-gui dist
+          test -x "dist/群哨.app/Contents/MacOS/qunshao"
+          ditto -c -k --keepParent "dist/群哨.app" dist/qunshao-macos-arm64.zip
+          ls -la dist

@@ -6,6 +6,7 @@
 //	qunshao webui -c config.yaml  # 启动服务并打开管理面板（首次配置向导）
 //	qunshao run -c config.yaml    # 启动常驻服务
 //	qunshao app -c config.yaml    # 「一个软件」模式：连同协议端/模型代理一起受管
+//	qunshao app --gui             # 同上，但面板开在原生桌面窗口里（macOS GUI 构建）
 //	qunshao status -c config.yaml # 最近24小时统计
 //	qunshao digest -c config.yaml # 打印一份日报
 package main
@@ -13,14 +14,18 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/watsonagenda/groupsentinel/internal/app"
 	"github.com/watsonagenda/groupsentinel/internal/config"
+	"github.com/watsonagenda/groupsentinel/internal/desktop"
 	"github.com/watsonagenda/groupsentinel/internal/llm"
 	"github.com/watsonagenda/groupsentinel/internal/pipeline"
 	"github.com/watsonagenda/groupsentinel/internal/rules"
@@ -139,13 +144,19 @@ app:
 
 func main() {
 	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
+		// 双击 .app 启动（无参数）时直接进桌面窗口；命令行构建保持原来的用法提示。
+		if desktop.Available() {
+			os.Args = append(os.Args, "app", "--gui")
+		} else {
+			usage()
+			os.Exit(2)
+		}
 	}
 	cmd := os.Args[1]
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	cfgPath := fs.String("c", "config.yaml", "配置文件路径")
 	cleanup := fs.Bool("cleanup", false, "app 模式：只清理上次运行遗留的伴随进程后退出")
+	gui := fs.Bool("gui", false, "app 模式：面板开在原生桌面窗口里（仅 macOS GUI 构建）")
 	_ = fs.Parse(os.Args[2:]) // 不解析的话 -c 永远不生效（v0.2 修复）
 	switch cmd {
 	case "init":
@@ -166,6 +177,19 @@ func main() {
 	case "app":
 		if *cleanup {
 			if err := app.RunAppCleanup(*cfgPath); err != nil {
+				fatal(err)
+			}
+			return
+		}
+		if *gui {
+			cfgFile, err := resolveGUIConfig(*cfgPath)
+			if err != nil {
+				fatal(err)
+			}
+			if err := setupGUILog(cfgFile); err != nil {
+				fatal(err)
+			}
+			if err := app.RunAppGUI(cfgFile); err != nil {
 				fatal(err)
 			}
 			return
@@ -230,9 +254,119 @@ func usage() {
   run     -c config.yaml   启动常驻服务
   app     -c config.yaml   「一个软件」模式：连同协议端/模型代理一起受管
                            （打开=全链运行并自动补链；退出=全部停止零残留）
+  app     -c config.yaml --gui       面板开在原生桌面窗口（macOS 桌面版）
   app     -c config.yaml --cleanup   只清理上次运行遗留的伴随进程
   status  -c config.yaml   最近24小时统计
   digest  -c config.yaml   打印一份日报`)
+}
+
+// resolveGUIConfig 为双击启动的 .app 找到部署目录（Finder 启动时工作目录是 /，
+// 相对路径 config.yaml 会落空）。查找顺序：
+// 显式路径 → 环境变量 QUNSHAO_DIR → .app 同级的 deploy_dir.txt →
+// .app 内 Resources/deploy_dir.txt → 可执行文件目录 → ~/qunshao。
+// 找到后切换到该目录再运行（storage.path 等相对路径与命令行启动保持一致）；
+// 全都找不到就当作全新用户，在 ~/qunshao 生成一份模板配置。
+func resolveGUIConfig(given string) (string, error) {
+	if fi, err := os.Stat(given); err == nil && !fi.IsDir() {
+		return chdirToConfig(given)
+	}
+	var dirs []string
+	if d := strings.TrimSpace(os.Getenv("QUNSHAO_DIR")); d != "" {
+		dirs = append(dirs, d)
+	}
+	if exe, err := os.Executable(); err == nil {
+		if r, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = r
+		}
+		macOSDir := filepath.Dir(exe)               // .../群哨.app/Contents/MacOS
+		bundleDir := filepath.Dir(filepath.Dir(macOSDir)) // .../群哨.app
+		outerDir := filepath.Dir(bundleDir)         // .app 所在目录
+		dirs = append(dirs,
+			readDirFile(filepath.Join(outerDir, "deploy_dir.txt")),
+			readDirFile(filepath.Join(bundleDir, "Contents", "Resources", "deploy_dir.txt")),
+			macOSDir,
+		)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, "qunshao"))
+	}
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		d = expandHomeDir(d)
+		if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
+			continue
+		}
+		p := filepath.Join(d, "config.yaml")
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return chdirToConfig(p)
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	base := filepath.Join(home, "qunshao")
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		return "", err
+	}
+	p := filepath.Join(base, "config.yaml")
+	if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+		body := strings.ReplaceAll(template, "REPLACE_WITH_ACCESS_TOKEN", randomToken())
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			return "", err
+		}
+		log.Printf("[app] 首次启动：已在 %s 生成配置模板", p)
+	}
+	return chdirToConfig(p)
+}
+
+// chdirToConfig 把工作目录切到配置文件所在目录，并返回配置的绝对路径。
+func chdirToConfig(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	if err := os.Chdir(filepath.Dir(abs)); err != nil {
+		return "", err
+	}
+	return abs, nil
+}
+
+// setupGUILog 让日志同时写进控制台和部署目录的 app-console.log：
+// Finder 双击启动没有终端，文件日志是排查问题的唯一通道。
+func setupGUILog(cfgPath string) error {
+	logPath := filepath.Join(filepath.Dir(cfgPath), "app-console.log")
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return fmt.Errorf("无法写入日志 %s：%w", logPath, err)
+	}
+	log.SetOutput(io.MultiWriter(os.Stderr, f))
+	log.Printf("[app] 群哨 %s 桌面版启动；配置：%s", app.Version(), cfgPath)
+	return nil
+}
+
+// readDirFile 读一行小文件（deploy_dir.txt）；不存在就返回空串。
+func readDirFile(p string) string {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// expandHomeDir 展开 ~，用于 deploy_dir.txt / QUNSHAO_DIR 里写的路径。
+func expandHomeDir(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			if p == "~" {
+				return home
+			}
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
 }
 
 func fatal(err error) {
