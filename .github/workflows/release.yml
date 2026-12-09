@@ -50,6 +50,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p out && cp dist/*/* out/
+          cp packaging/macos/build_app.sh out/
           if ! gh release create "${{ github.ref_name }}" out/* \
               --title "群哨 ${{ github.ref_name }}" \
               --notes "三平台可执行文件。用法见 README：qunshao init -c config.yaml"; then
