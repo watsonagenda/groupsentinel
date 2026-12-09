@@ -51,3 +51,8 @@ jobs:
           test -x "dist/群哨.app/Contents/MacOS/qunshao"
           ditto -c -k --keepParent "dist/群哨.app" dist/qunshao-macos-arm64.zip
           ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qunshao-macos-gui-ci
+          path: dist/qunshao-macos-arm64.zip
+          retention-days: 7
