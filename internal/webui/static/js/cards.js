@@ -22,12 +22,40 @@ const AI_LABEL = {
   defer: ['AI：拿不准', 'warn'],
 };
 
+// 活动类型徽标：只展示用户关心的几类（other 不打扰视线）。
+const KIND_LABEL = {
+  direct_claim: '直接领取',
+  keyword_search: '关键词搜索',
+  reservation: '预约可得',
+  checkin: '日常签到',
+  complex_spend: '复杂/花钱',
+};
+
+// 核实徽标：suspect 表示核实存疑、已自动降级为日报。
+const VERIFY_LABEL = {
+  ok: ['已核实', 'ok'],
+  suspect: ['核实存疑', 'warn'],
+  error: ['未核实', 'muted'],
+  quota: ['未核实', 'muted'],
+};
+
 function badges(card) {
   if (card.state === 'pending') {
     return h('span', { class: 'card-badges' }, h('span', { class: 'chip muted' }, '模型未判定'));
   }
   const [label, cls] = AI_LABEL[card.suggested_lane] || ['AI 已分类', ''];
   const box = h('span', { class: 'card-badges' }, h('span', { class: `chip ${cls}` }, label));
+  if (card.fragment) {
+    box.appendChild(h('span', { class: 'chip muted', title: '同一活动的补充消息，不单独转发' }, '同活动补充'));
+  }
+  const kind = KIND_LABEL[card.activity_kind];
+  if (kind) {
+    box.appendChild(h('span', { class: 'chip info' }, kind));
+  }
+  const verify = VERIFY_LABEL[card.verify_status];
+  if (verify) {
+    box.appendChild(h('span', { class: `chip ${verify[1]}`, title: card.verify_note || '' }, verify[0]));
+  }
   if (card.state === 'confirmed') {
     const adjusted = card.suggested_lane && card.suggested_lane !== card.lane;
     box.appendChild(h('span', { class: `chip ${adjusted ? 'warn' : 'ok'}` }, adjusted ? '已调整' : '已检查'));

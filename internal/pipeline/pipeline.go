@@ -16,6 +16,7 @@ import (
 	"github.com/watsonagenda/groupsentinel/internal/rules"
 	"github.com/watsonagenda/groupsentinel/internal/sink"
 	"github.com/watsonagenda/groupsentinel/internal/store"
+	"github.com/watsonagenda/groupsentinel/internal/verify"
 )
 
 const recentKeep = 5000
@@ -44,6 +45,19 @@ type Pipeline struct {
 	hints      []string
 	analysisEx []llm.Example
 	lastFlush  time.Time
+	verifier   Verifier
+}
+
+// Verifier 在重要消息转发前做可选核实；internal/verify.Service 实现它。
+type Verifier interface {
+	Verify(ctx context.Context, msg model.Message, v llm.Verdict) verify.Result
+}
+
+// SetVerifier 注入核实器（app 装配时调用；nil 表示不核实）。
+func (p *Pipeline) SetVerifier(v Verifier) {
+	p.mu.Lock()
+	p.verifier = v
+	p.mu.Unlock()
 }
 
 func New(cfg *config.Config, st *store.Store, engine *rules.Engine,
@@ -149,11 +163,22 @@ func (p *Pipeline) Flush(ctx context.Context) error {
 	p.lastFlush = time.Now()
 	examples := p.examplesLocked()
 	profile := p.profileLocked()
+	prev := p.contextLocked(batch)
+	verifier := p.verifier
 	p.mu.Unlock()
 	if len(batch) == 0 {
 		return nil
 	}
-	verdicts, err := p.LLM.Classify(ctx, profile, examples, batch)
+	var (
+		verdicts []llm.Verdict
+		err      error
+	)
+	if cc, ok := p.LLM.(llm.ContextClassifier); ok && len(prev) > 0 {
+		// 让模型看到同一发送者的较早消息，识别「同一活动拆成几条发」的碎片与黑话。
+		verdicts, err = cc.ClassifyWithContext(ctx, profile, examples, batch, prev)
+	} else {
+		verdicts, err = p.LLM.Classify(ctx, profile, examples, batch)
+	}
 	if err != nil {
 		p.Log("模型调用失败，本批降级进日报：%v", err)
 		for _, m := range batch {
@@ -180,11 +205,30 @@ func (p *Pipeline) Flush(ctx context.Context) error {
 			// 拿不准一律封顶/托底为 2：用户裁决前进待定，绝不自动转发（防重复发送）
 			imp = 2
 		}
-		if err := p.Store.AppendVerdict(store.Verdict{
+		if train == "" && !v.Uncertain {
+			imp = p.activityPolicyImportance(imp, v)
+		}
+		sv := store.Verdict{
 			Seq: m.Seq, Importance: imp, Category: v.Category,
 			Reason: v.Reason, By: v.By, Mode: train,
 			Uncertain: v.Uncertain, Confidence: v.Confidence,
-		}); err != nil {
+			ActivityKind: v.ActivityKind, Effort: v.Effort, Fragment: v.Fragment,
+		}
+		// 转发前核实：可选、fail-open——任何失败都照常转发；只有「存疑」才降级。
+		if imp >= 3 && train == "" && verifier != nil {
+			vctx, cancel := context.WithTimeout(ctx, p.verifyGuardTimeout())
+			res := verifier.Verify(vctx, m, v)
+			cancel()
+			sv.VerifyStatus, sv.VerifyNote = res.Status, res.Note
+			if res.Status == "suspect" {
+				imp = 2
+				sv.Importance = 2
+			} else if res.Status == "ok" && res.Note != "" {
+				// 只在核实成功时把结论附进转发文本；额度/失败提示留在看板。
+				v.VerifyNote = res.Note
+			}
+		}
+		if err := p.Store.AppendVerdict(sv); err != nil {
 			p.Log("写判定失败 seq=%d: %v", m.Seq, err)
 		}
 		if imp >= 3 && train == "" {
@@ -194,6 +238,93 @@ func (p *Pipeline) Flush(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// contextLocked 为批内每条消息找同一发送者的较早消息（时间窗内、最多 2 条），
+// 作为判定上下文。批内消息彼此已经可见，不重复注入。
+func (p *Pipeline) contextLocked(batch []model.Message) map[int64][]model.Message {
+	if !p.Cfg.ClusterEnabled() || len(batch) == 0 {
+		return nil
+	}
+	window := int64(p.Cfg.Cluster.WindowSeconds)
+	inBatch := make(map[int64]bool, len(batch))
+	for _, m := range batch {
+		inBatch[m.Seq] = true
+	}
+	prev := make(map[int64][]model.Message)
+	for _, m := range batch {
+		if m.SenderID == "" {
+			continue
+		}
+		var ctxMsgs []model.Message
+		for i := len(p.recentList) - 1; i >= 0 && len(ctxMsgs) < 2; i-- {
+			seq := p.recentList[i]
+			if seq >= m.Seq || inBatch[seq] {
+				continue
+			}
+			rm, ok := p.recent[seq]
+			if !ok || rm.GroupID != m.GroupID || rm.SenderID != m.SenderID {
+				continue
+			}
+			if m.TS > 0 && rm.TS > 0 {
+				diff := m.TS - rm.TS
+				if diff < 0 || diff > window {
+					continue
+				}
+			}
+			ctxMsgs = append(ctxMsgs, rm)
+		}
+		// recentList 从旧到新倒着取，反转成时间顺序更好读
+		for l, r := 0, len(ctxMsgs)-1; l < r; l, r = l+1, r-1 {
+			ctxMsgs[l], ctxMsgs[r] = ctxMsgs[r], ctxMsgs[l]
+		}
+		if len(ctxMsgs) > 0 {
+			prev[m.Seq] = ctxMsgs
+		}
+	}
+	return prev
+}
+
+// activityPolicyImportance 落实用户的活动偏好：
+//   - 直接领取 / 关键词搜索 / 简单预约（effort 非 high）→ 值得转发，2 可升级为 3；
+//   - 日常签到、要花钱或很复杂的活动（complex_spend / effort=high）→ 最多进日报；
+//   - 同一活动的碎片消息（fragment）不单独转发。
+//
+// 只在 live 且非 uncertain 的判定上调用，因此不会绕过「拿不准绝不自动转发」红线。
+func (p *Pipeline) activityPolicyImportance(imp int, v llm.Verdict) int {
+	if !p.Cfg.ActivityEnabled() {
+		return imp
+	}
+	if v.Fragment {
+		if imp > 2 {
+			return 2
+		}
+		return imp
+	}
+	kind := v.ActivityKind
+	simple := kind == "direct_claim" || kind == "keyword_search" || kind == "reservation"
+	if simple && v.Effort != "high" {
+		if imp == 2 && p.Cfg.ActivityPromoteEnabled() {
+			return 3
+		}
+		return imp
+	}
+	if kind == "checkin" || kind == "complex_spend" || v.Effort == "high" {
+		if imp > 2 {
+			return 2
+		}
+		return imp
+	}
+	return imp
+}
+
+// verifyGuardTimeout 是核实钩子的硬上限（服务自身也有超时，这里是双保险）。
+func (p *Pipeline) verifyGuardTimeout() time.Duration {
+	t := p.Cfg.VerifyTimeout()
+	if t <= 0 {
+		t = 12 * time.Second
+	}
+	return t + 3*time.Second
 }
 
 func (p *Pipeline) profileLocked() string {

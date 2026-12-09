@@ -54,6 +54,13 @@ type Verdict struct {
 	Uncertain  bool    `json:"uncertain,omitempty"` // 模型拿不准：一律按重要度 2 处理，进待定队列
 	Confidence float64 `json:"confidence,omitempty"`
 	TS         int64   `json:"ts,omitempty"`
+
+	// 活动偏好与核实（v0.4）。旧记录缺这些字段读作零值，展示层按「未知」处理。
+	ActivityKind string `json:"activity_kind,omitempty"` // direct_claim / keyword_search / reservation / checkin / complex_spend / other
+	Effort       string `json:"effort,omitempty"`        // low / medium / high
+	Fragment     bool   `json:"fragment,omitempty"`      // 同一活动的补充碎片，不单独转发
+	VerifyStatus string `json:"verify_status,omitempty"` // ok / suspect / error / quota
+	VerifyNote   string `json:"verify_note,omitempty"`   // 核实结论（含价格线索）
 }
 
 // LabelRecord 是人给出的最终裁决（同类记录以最后一条为准）。

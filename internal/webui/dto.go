@@ -32,6 +32,13 @@ type Card struct {
 	VerdictBy   string  `json:"verdict_by,omitempty"`
 	Note        string  `json:"note,omitempty"`
 	LabelBy     string  `json:"label_by,omitempty"`
+
+	// 活动偏好与核实（v0.4）：activity_kind 供卡片徽标展示，verify_* 是转发前核实结论。
+	ActivityKind string `json:"activity_kind,omitempty"`
+	Effort       string `json:"effort,omitempty"`
+	Fragment     bool   `json:"fragment,omitempty"`
+	VerifyStatus string `json:"verify_status,omitempty"`
+	VerifyNote   string `json:"verify_note,omitempty"`
 }
 
 func laneForImportance(imp int) string {
@@ -90,6 +97,11 @@ func cardOf(r store.Record, v store.Verdict, hasV bool, l store.LabelRecord, has
 		c.Uncertain = v.Uncertain
 		c.Confidence = v.Confidence
 		c.VerdictBy = v.By
+		c.ActivityKind = v.ActivityKind
+		c.Effort = v.Effort
+		c.Fragment = v.Fragment
+		c.VerifyStatus = v.VerifyStatus
+		c.VerifyNote = v.VerifyNote
 		if v.Uncertain {
 			c.Lane = "defer"
 		} else {

@@ -56,8 +56,10 @@ llm:
   api_key: ""                 # 建议环境变量注入（QUNSHAO_LLM_API_KEY），不要把真 key 提交到仓库
   model: ""
   interest_profile: |
-    我对以下感兴趣：@我的消息、与截止时间/日期相关的事、突发变更、我能参与的活动、有用的资源。
-    我不感兴趣：日常灌水、复读、广告、拉票砍价、与我无关的闲聊。
+    我关注：@我的消息、截止时间/突发变更、有用的资源，以及「简单能直接参与」的活动——
+    直接领取（点开就领）、关键词搜索（淘宝/美团/大众点评搜关键词参与）、简单预约（预约即得）。
+    不感兴趣：需要消费、拉人助力、做复杂任务的活动；日常灌水、复读、广告、拉票砍价、无关闲聊。
+    日常签到类活动最多进日报。
   max_examples: 8              # 带几条你的纠正进 prompt
   timeout_seconds: 30
   analysis_timeout_seconds: 120   # 分析（画像/规则提炼）单次超时
@@ -65,6 +67,29 @@ llm:
   batch:
     max_size: 15               # 攒够 N 条判一次
     max_wait_seconds: 20       # 或最多等 N 秒
+
+activity:
+  enabled: true                # 活动偏好：直接领取/关键词搜索/简单预约优先；要花钱/很复杂的跳过
+  promote_simple: true         # 简单活动即使模型只给「日报」也升级为立即转发
+
+cluster:
+  enabled: true                # 让判定看到同一发送者的较早消息（同一活动拆几条发也能读懂）
+  window_seconds: 600          # 上文字脉窗口（秒）
+
+verify:
+  enabled: false               # 可选：转发前联网核实。开启后消息关键词会发送到搜索服务
+  search:
+    provider: ""               # bocha（国内）/ zhipu（国内）/ tavily（海外），都自带免费额度
+    api_key: ""                # 建议用环境变量 QUNSHAO_VERIFY_SEARCH_KEY，避免写进配置文件
+    # endpoint: ""             # 可选：覆盖服务商默认地址
+  # llm:                       # 可选：核实用第二个（便宜/免费）模型；不写就用主模型
+  #   base_url: "https://..."
+  #   api_key: ""              # 或环境变量 QUNSHAO_VERIFY_LLM_API_KEY
+  #   model: ""
+  max_per_hour: 10             # 每小时最多核实几条（防止刷爆额度）
+  daily_cap: 50
+  timeout_seconds: 12
+  max_results: 5
 
 sink:
   group_id: "REPLACE_WITH_SINK_GROUP"  # 【必填】唯一目标群，替换成真实群号

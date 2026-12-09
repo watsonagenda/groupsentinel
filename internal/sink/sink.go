@@ -6,6 +6,7 @@ package sink
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -106,8 +107,12 @@ func Format(msg model.Message, v llm.Verdict) string {
 	if sender == "" {
 		sender = msg.SenderID
 	}
-	return fmt.Sprintf("【群哨】%s / %s\n%s\n理由：%s",
+	out := fmt.Sprintf("【群哨】%s / %s\n%s\n理由：%s",
 		group, sender, truncate(msg.Text, 200), v.Reason)
+	if note := strings.TrimSpace(v.VerifyNote); note != "" {
+		out += "\n核实：" + note
+	}
+	return out
 }
 
 // truncate 按 rune 截断，避免把多字节字符切成乱码。
