@@ -185,9 +185,18 @@ func TestCleanupStaleKillsOnlyMatching(t *testing.T) {
 // TestCleanupStaleDetectsRunningSupervisor 验证「已在运行」的识别：
 // 此时不能重复启动，也不能动那些进程。
 func TestCleanupStaleDetectsRunningSupervisor(t *testing.T) {
+	// 用真实存活的外部进程模拟「上一轮监督器还活着」（不能拿测试自己，
+	// CleanupStale 明确把自己排除在外）。
+	helper := exec.Command("/bin/sh", "-c", "sleep 60")
+	if err := helper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = helper.Wait() }()
+	defer func() { _ = helper.Process.Kill() }()
+
 	old := cmdlineFn
 	cmdlineFn = func(pid int) string {
-		if pid == os.Getpid() {
+		if pid == helper.Process.Pid {
 			return "/Users/me/groupsentinel-test/qunshao/qunshao app -c config.yaml"
 		}
 		return ""
@@ -196,7 +205,7 @@ func TestCleanupStaleDetectsRunningSupervisor(t *testing.T) {
 
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "app_state.json")
-	data, err := json.Marshal(stateFile{SupervisorPID: os.Getpid()})
+	data, err := json.Marshal(stateFile{SupervisorPID: helper.Process.Pid})
 	if err != nil {
 		t.Fatal(err)
 	}
