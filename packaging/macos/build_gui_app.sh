@@ -66,6 +66,6 @@ PLIST
 # ad-hoc 签名：未购开发者证书也能运行；对外分发的 Gatekeeper 提示见 README。
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
 
-echo "已生成：$APP（版本 $VERSION）"
+echo "已生成：${APP}（版本 ${VERSION}）"
 echo "提示：把 deploy_dir.txt（内容为部署目录路径，例如 ~/groupsentinel-test/qunshao）"
 echo "     放在 .app 旁边，双击启动就会自动找到既有配置；全新用户会在 ~/qunshao 生成模板。"
