@@ -643,11 +643,7 @@ func (p *Pipeline) DigestText(hours int) string {
 			start = 0
 		}
 		lines = append(lines, "签到 / 花钱活动（最近 10 条）：")
-		for _, r := range activities[start:] {
-			v := bySeq[r.Seq]
-			lines = append(lines, fmt.Sprintf("- [%d] %s | %s：%s（%s）",
-				r.Seq, groupOf(r), senderOf(r), truncate(r.Text, 60), v.Reason))
-		}
+		lines = appendDigestEntries(lines, activities[start:], bySeq)
 	}
 	if len(digest) > 0 {
 		start := len(digest) - 20
@@ -655,11 +651,7 @@ func (p *Pipeline) DigestText(hours int) string {
 			start = 0
 		}
 		lines = append(lines, "本次日报（最近 20 条）：")
-		for _, r := range digest[start:] {
-			v := bySeq[r.Seq]
-			lines = append(lines, fmt.Sprintf("- [%d] %s | %s：%s（%s）",
-				r.Seq, groupOf(r), senderOf(r), truncate(r.Text, 60), v.Reason))
-		}
+		lines = appendDigestEntries(lines, digest[start:], bySeq)
 	}
 	lines = append(lines, "纠正方式：在目标群发「重要 编号」/「垃圾 编号」")
 	return strings.Join(lines, "\n")
@@ -667,6 +659,16 @@ func (p *Pipeline) DigestText(hours int) string {
 
 func isCheckinOrSpend(kind string) bool {
 	return kind == "checkin" || kind == "complex_spend"
+}
+
+func appendDigestEntries(lines []string, records []store.Record,
+	bySeq map[int64]store.Verdict) []string {
+	for _, r := range records {
+		v := bySeq[r.Seq]
+		lines = append(lines, fmt.Sprintf("- [%d] %s | %s：%s（%s）",
+			r.Seq, groupOf(r), senderOf(r), truncate(r.Text, 60), v.Reason))
+	}
+	return lines
 }
 
 func groupOf(r store.Record) string {
