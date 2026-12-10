@@ -82,7 +82,16 @@ func TestVerifyValidation(t *testing.T) {
 }
 
 func TestLinkCheckValidation(t *testing.T) {
-	base := verifyBase + "verify:\n  enabled: true\n  search:\n    provider: bocha\n    api_key: k\n"
+	base := verifyBase + `verify:
+  enabled: true
+  search:
+    provider: bocha
+    api_key: k
+  llm:
+    base_url: https://x/v1
+    api_key: k2
+    model: m
+`
 	cases := []struct {
 		name    string
 		extra   string

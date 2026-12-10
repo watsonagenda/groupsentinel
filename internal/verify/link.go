@@ -90,7 +90,7 @@ func NewLinkChecker(o Options) *linkChecker {
 				if len(via) >= 3 {
 					return errors.New("重定向次数过多")
 				}
-				if safeLinkURL(req.URL.String()) == nil {
+				if safeLinkURL(req.URL.String(), l.allowPrivate) == nil {
 					return fmt.Errorf("重定向目标不安全：%s", req.URL)
 				}
 				return nil
@@ -102,7 +102,7 @@ func NewLinkChecker(o Options) *linkChecker {
 
 // Check 只发 HEAD、只看状态码；网络错误和限流都 fail-open，不阻断原转发。
 func (l *linkChecker) Check(ctx context.Context, rawURL string) LinkResult {
-	u := safeLinkURL(rawURL)
+	u := safeLinkURL(rawURL, l.allowPrivate)
 	if u == nil {
 		return LinkResult{Status: "error", Note: "链接不安全，未检查"}
 	}
@@ -146,7 +146,7 @@ func classifyLinkStatus(code int) LinkResult {
 }
 
 // safeLinkURL 限制为普通网页端口，避免链接检查被用来探测任意本机服务。
-func safeLinkURL(raw string) *url.URL {
+func safeLinkURL(raw string, allowPrivate bool) *url.URL {
 	u, err := url.Parse(raw)
 	if err != nil || u.User != nil {
 		return nil
@@ -154,14 +154,18 @@ func safeLinkURL(raw string) *url.URL {
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return nil
 	}
-	switch u.Port() {
-	case "":
-	case "80", "443":
-	default:
-		return nil
+	if !allowPrivate {
+		switch u.Port() {
+		case "":
+		case "80", "443":
+		default:
+			return nil
+		}
 	}
-	if ip, err := netip.ParseAddr(u.Hostname()); err == nil && isForbiddenIP(ip) {
-		return nil
+	if !allowPrivate {
+		if ip, err := netip.ParseAddr(u.Hostname()); err == nil && isForbiddenIP(ip) {
+			return nil
+		}
 	}
 	return u
 }
@@ -169,6 +173,10 @@ func safeLinkURL(raw string) *url.URL {
 func isForbiddenIP(ip netip.Addr) bool {
 	return ip.IsUnspecified() || ip.IsLoopback() || ip.IsPrivate() ||
 		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
+}
+
+func firstURL(text string) string {
+	return strings.TrimRight(urlRe.FindString(text), ".,;，。！？)】》\"'")
 }
 
 func (l *linkChecker) cached(key string) (LinkResult, bool) {
