@@ -227,7 +227,7 @@ func (p *Pipeline) Flush(ctx context.Context) error {
 			if p.activitySeen(key, time.Now(), dedupWindow) {
 				imp = 2
 				sv.Importance = 2
-				sv.Reason = appendReason(sv.Reason, "同一活动已在去重窗口内转发，本条进日报")
+				sv.Reason = appendReason(sv.Reason, "重复活动已在去重窗口内转发，本条进日报")
 			}
 		}
 		// 转发前核实：可选、fail-open——任何失败都照常转发；只有「存疑」才降级。
