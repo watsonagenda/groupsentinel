@@ -44,4 +44,7 @@ func TestInitTemplateLoads(t *testing.T) {
 	if cfg.WebUI.Port != 8092 || cfg.Train.TargetCount != 400 || cfg.Train.MinConfirmed != 30 {
 		t.Fatalf("webui/train 默认值不对：%+v %+v", cfg.WebUI, cfg.Train)
 	}
+	if cfg.Activity.DedupMinutes == nil || *cfg.Activity.DedupMinutes != 360 {
+		t.Fatalf("activity.dedup_minutes 模板默认应为 360：%+v", cfg.Activity.DedupMinutes)
+	}
 }

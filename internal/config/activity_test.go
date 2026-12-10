@@ -32,6 +32,9 @@ func TestNewSectionDefaults(t *testing.T) {
 	if cfg.Cluster.WindowSeconds != 600 {
 		t.Fatalf("cluster.window_seconds 默认 600，得到 %d", cfg.Cluster.WindowSeconds)
 	}
+	if cfg.Activity.DedupMinutes == nil || *cfg.Activity.DedupMinutes != 360 {
+		t.Fatalf("activity.dedup_minutes 默认 360，得到 %+v", cfg.Activity.DedupMinutes)
+	}
 	if cfg.Verify.MaxPerHour != 10 || cfg.Verify.DailyCap != 50 ||
 		cfg.Verify.TimeoutSeconds != 12 || cfg.Verify.MaxResults != 5 {
 		t.Fatalf("verify 默认值不对：%+v", cfg.Verify)
@@ -77,5 +80,27 @@ func TestVerifyValidation(t *testing.T) {
 func TestClusterWindowValidation(t *testing.T) {
 	if _, err := Load(writeCfg(t, verifyBase+"cluster:\n  window_seconds: 10\n")); err == nil {
 		t.Fatal("窗口过小应当报错")
+	}
+}
+
+func TestActivityDedupValidation(t *testing.T) {
+	cases := []struct {
+		name    string
+		value   string
+		wantErr bool
+	}{
+		{"0 关闭", "0", false},
+		{"10 分钟", "10", false},
+		{"一周", "10080", false},
+		{"负数", "-1", true},
+		{"超过一周", "10081", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Load(writeCfg(t, verifyBase+"activity:\n  dedup_minutes: "+c.value+"\n"))
+			if (err != nil) != c.wantErr {
+				t.Fatalf("dedup_minutes=%s: err=%v, wantErr=%v", c.value, err, c.wantErr)
+			}
+		})
 	}
 }
