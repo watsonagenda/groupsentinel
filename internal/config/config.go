@@ -534,13 +534,13 @@ func (c *Config) applyDefaults() {
 	if c.Verify.MaxResults <= 0 {
 		c.Verify.MaxResults = 5
 	}
-	if c.Verify.LinkCheck.MaxPerHour <= 0 {
+	if c.Verify.LinkCheck.MaxPerHour == 0 {
 		c.Verify.LinkCheck.MaxPerHour = 20
 	}
-	if c.Verify.LinkCheck.DailyCap <= 0 {
+	if c.Verify.LinkCheck.DailyCap == 0 {
 		c.Verify.LinkCheck.DailyCap = 100
 	}
-	if c.Verify.LinkCheck.TimeoutSeconds <= 0 {
+	if c.Verify.LinkCheck.TimeoutSeconds == 0 {
 		c.Verify.LinkCheck.TimeoutSeconds = 5
 	}
 	if c.Verify.LLM != nil && c.Verify.LLM.TimeoutSeconds <= 0 {

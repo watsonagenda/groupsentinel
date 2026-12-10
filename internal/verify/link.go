@@ -97,7 +97,8 @@ func newLinkChecker(o Options, allowPrivate bool) *linkChecker {
 		if len(via) >= 3 {
 			return errors.New("重定向次数过多")
 		}
-		if safeLinkURL(req.URL.String(), lc.allowPrivate) == nil {
+		// 初始 URL 可因测试模式放宽；重定向目标永远执行同一套安全校验。
+		if safeLinkURL(req.URL.String(), false) == nil {
 			return fmt.Errorf("重定向目标不安全：%s", req.URL)
 		}
 		return nil
