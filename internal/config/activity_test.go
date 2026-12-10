@@ -36,6 +36,13 @@ func TestNewSectionDefaults(t *testing.T) {
 		cfg.Verify.TimeoutSeconds != 12 || cfg.Verify.MaxResults != 5 {
 		t.Fatalf("verify 默认值不对：%+v", cfg.Verify)
 	}
+	if cfg.LinkCheckEnabled() {
+		t.Fatal("链接可达性检查应默认关闭")
+	}
+	if cfg.Verify.LinkCheck.MaxPerHour != 20 || cfg.Verify.LinkCheck.DailyCap != 100 ||
+		cfg.Verify.LinkCheck.TimeoutSeconds != 5 {
+		t.Fatalf("link_check 默认值不对：%+v", cfg.Verify.LinkCheck)
+	}
 }
 
 const verifyBase = `
@@ -69,6 +76,39 @@ func TestVerifyValidation(t *testing.T) {
 			}
 			if !c.wantErr && err != nil {
 				t.Fatalf("不应报错：%v", err)
+			}
+		})
+	}
+}
+
+func TestLinkCheckValidation(t *testing.T) {
+	base := verifyBase + `verify:
+  enabled: true
+  search:
+    provider: bocha
+    api_key: k
+  llm:
+    base_url: https://x/v1
+    api_key: k2
+    model: m
+`
+	cases := []struct {
+		name    string
+		extra   string
+		wantErr bool
+	}{
+		{"默认关闭", "", false},
+		{"合法开启", "  link_check:\n    enabled: true\n", false},
+		{"超时过小", "  link_check:\n    enabled: true\n    timeout_seconds: -1\n", true},
+		{"超时过大", "  link_check:\n    enabled: true\n    timeout_seconds: 31\n", true},
+		{"小时额度非法", "  link_check:\n    enabled: true\n    max_per_hour: -1\n", true},
+		{"日额度非法", "  link_check:\n    enabled: true\n    daily_cap: -1\n", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := Load(writeCfg(t, base+c.extra))
+			if (err != nil) != c.wantErr {
+				t.Fatalf("err=%v, wantErr=%v", err, c.wantErr)
 			}
 		})
 	}

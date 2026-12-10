@@ -91,6 +91,11 @@ verify:
   #   base_url: "https://..."
   #   api_key: ""              # 或环境变量 QUNSHAO_VERIFY_LLM_API_KEY
   #   model: ""
+  link_check:
+    enabled: false            # 可选：转发前检查活动链接是否可达；只发 HEAD，不抓正文
+    max_per_hour: 20
+    daily_cap: 100
+    timeout_seconds: 5
   max_per_hour: 10             # 每小时最多核实几条（防止刷爆额度）
   daily_cap: 50
   timeout_seconds: 12

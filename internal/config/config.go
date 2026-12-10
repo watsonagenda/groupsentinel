@@ -50,13 +50,22 @@ type Cluster struct {
 
 // Verify 是转发前的可选联网核实。默认关闭：开启后消息关键词会发送到搜索服务。
 type Verify struct {
-	Enabled        *bool        `yaml:"enabled"` // 缺省 false
-	Search         VerifySearch `yaml:"search"`
-	LLM            *VerifyLLM   `yaml:"llm"` // 可选：核实用第二个（便宜/免费）模型
-	MaxPerHour     int          `yaml:"max_per_hour"`
-	DailyCap       int          `yaml:"daily_cap"`
-	TimeoutSeconds int          `yaml:"timeout_seconds"`
-	MaxResults     int          `yaml:"max_results"`
+	Enabled        *bool          `yaml:"enabled"` // 缺省 false
+	Search         VerifySearch   `yaml:"search"`
+	LLM            *VerifyLLM     `yaml:"llm"` // 可选：核实用第二个（便宜/免费）模型
+	LinkCheck      VerifyLinkCheck `yaml:"link_check"`
+	MaxPerHour     int            `yaml:"max_per_hour"`
+	DailyCap       int            `yaml:"daily_cap"`
+	TimeoutSeconds int            `yaml:"timeout_seconds"`
+	MaxResults     int            `yaml:"max_results"`
+}
+
+// VerifyLinkCheck 是可选的转发前链接可达性检查；默认关闭，只发 HEAD。
+type VerifyLinkCheck struct {
+	Enabled        *bool `yaml:"enabled"`
+	MaxPerHour     int   `yaml:"max_per_hour"`
+	DailyCap       int   `yaml:"daily_cap"`
+	TimeoutSeconds int   `yaml:"timeout_seconds"`
 }
 
 type VerifySearch struct {
@@ -191,6 +200,11 @@ func (c *Config) ClusterEnabled() bool { return c.Cluster.Enabled == nil || *c.C
 
 // VerifyEnabled 报告是否启用转发前核实（缺省关闭）。
 func (c *Config) VerifyEnabled() bool { return c.Verify.Enabled != nil && *c.Verify.Enabled }
+
+// LinkCheckEnabled 报告转发前是否检查活动链接可达性（缺省关闭）。
+func (c *Config) LinkCheckEnabled() bool {
+	return c.Verify.LinkCheck.Enabled != nil && *c.Verify.LinkCheck.Enabled
+}
 
 // VerifyTimeout 是单条核实（搜索 + 判定）的总超时。
 func (c *Config) VerifyTimeout() time.Duration {
@@ -520,6 +534,15 @@ func (c *Config) applyDefaults() {
 	if c.Verify.MaxResults <= 0 {
 		c.Verify.MaxResults = 5
 	}
+	if c.Verify.LinkCheck.MaxPerHour == 0 {
+		c.Verify.LinkCheck.MaxPerHour = 20
+	}
+	if c.Verify.LinkCheck.DailyCap == 0 {
+		c.Verify.LinkCheck.DailyCap = 100
+	}
+	if c.Verify.LinkCheck.TimeoutSeconds == 0 {
+		c.Verify.LinkCheck.TimeoutSeconds = 5
+	}
 	if c.Verify.LLM != nil && c.Verify.LLM.TimeoutSeconds <= 0 {
 		c.Verify.LLM.TimeoutSeconds = c.Verify.TimeoutSeconds
 	}
@@ -587,6 +610,17 @@ func (c *Config) Validate() error {
 		if c.Verify.LLM != nil && (c.Verify.LLM.BaseURL == "" || c.Verify.LLM.APIKey == "" || c.Verify.LLM.Model == "") {
 			return errors.New("verify.llm 配置不完整：base_url / api_key / model 要么都填，要么整节删掉（用主模型核实）")
 		}
+	if c.LinkCheckEnabled() {
+		if c.Verify.LinkCheck.TimeoutSeconds < 1 || c.Verify.LinkCheck.TimeoutSeconds > 30 {
+			return fmt.Errorf("verify.link_check.timeout_seconds 应在 1–30 秒之间（当前 %d）", c.Verify.LinkCheck.TimeoutSeconds)
+		}
+		if c.Verify.LinkCheck.MaxPerHour < 1 || c.Verify.LinkCheck.MaxPerHour > 200 {
+			return fmt.Errorf("verify.link_check.max_per_hour 应在 1–200 次之间（当前 %d）", c.Verify.LinkCheck.MaxPerHour)
+		}
+		if c.Verify.LinkCheck.DailyCap < 1 || c.Verify.LinkCheck.DailyCap > 2000 {
+			return fmt.Errorf("verify.link_check.daily_cap 应在 1–2000 次之间（当前 %d）", c.Verify.LinkCheck.DailyCap)
+		}
+	}
 	}
 	return nil
 }
