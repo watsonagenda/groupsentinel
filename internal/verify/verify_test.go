@@ -30,6 +30,18 @@ type fakeJudge struct {
 	calls int
 }
 
+type fakeLinkChecker struct {
+	res   LinkResult
+	calls int
+	url   string
+}
+
+func (f *fakeLinkChecker) Check(_ context.Context, raw string) LinkResult {
+	f.calls++
+	f.url = raw
+	return f.res
+}
+
 func (f *fakeJudge) VerifyActivity(_ context.Context, _ string, _ []llm.Evidence) (llm.Verification, error) {
 	f.calls++
 	return f.v, f.err
@@ -113,6 +125,45 @@ func TestVerifyQuota(t *testing.T) {
 	}
 	if res := svc.Verify(context.Background(), model.Message{Text: "活动二"}, llm.Verdict{}); res.Status != "quota" {
 		t.Fatalf("超过小时额度应返回 quota：%+v", res)
+	}
+}
+
+func TestDeadLinkDowngradesBeforeSearch(t *testing.T) {
+	fs := &fakeSearcher{}
+	fj := &fakeJudge{v: llm.Verification{Genuine: true}}
+	fl := &fakeLinkChecker{res: LinkResult{Status: "suspect", Note: "链接返回 404"}}
+	svc := New(Options{Searcher: fs, Judge: fj, LinkChecker: fl,
+		MaxPerHour: 10, DailyCap: 10, Timeout: time.Second})
+
+	res := svc.Verify(context.Background(), model.Message{
+		Text: "活动 https://shop.example/dead",
+	}, llm.Verdict{})
+	if res.Status != "suspect" || !strings.Contains(res.Note, "404") {
+		t.Fatalf("死链应降级：%+v", res)
+	}
+	if fl.calls != 1 || fl.url != "https://shop.example/dead" {
+		t.Fatalf("应只检查消息里的链接：%+v", fl)
+	}
+	if fs.calls != 0 || fj.calls != 0 {
+		t.Fatalf("死链不应再消耗搜索/模型额度：search=%d judge=%d", fs.calls, fj.calls)
+	}
+}
+
+func TestReachableLinkContinuesSearch(t *testing.T) {
+	fs := &fakeSearcher{hits: []llm.Evidence{{Title: "t", URL: "https://a.example/1"}}}
+	fj := &fakeJudge{v: llm.Verification{Genuine: true, Note: "活动存在"}}
+	fl := &fakeLinkChecker{res: LinkResult{Status: "ok", Note: "链接可达"}}
+	svc := New(Options{Searcher: fs, Judge: fj, LinkChecker: fl,
+		MaxPerHour: 10, DailyCap: 10, Timeout: time.Second})
+
+	res := svc.Verify(context.Background(), model.Message{
+		Text: "活动 https://shop.example/live",
+	}, llm.Verdict{})
+	if res.Status != "ok" || !strings.Contains(res.Note, "活动存在") {
+		t.Fatalf("可达链接应继续搜索核实：%+v", res)
+	}
+	if fl.calls != 1 || fs.calls != 1 || fj.calls != 1 {
+		t.Fatalf("链路调用次数不对：link=%d search=%d judge=%d", fl.calls, fs.calls, fj.calls)
 	}
 }
 
