@@ -76,6 +76,7 @@ llm:
 activity:
   enabled: true                # 活动偏好：直接领取/关键词搜索/简单预约优先；要花钱/很复杂的跳过
   promote_simple: true         # 简单活动即使模型只给「日报」也升级为立即转发
+  dedup_minutes: 360           # 同一活动 6 小时内只转发一次；0 关闭
 
 cluster:
   enabled: true                # 让判定看到同一发送者的较早消息（同一活动拆几条发也能读懂）

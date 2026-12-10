@@ -101,6 +101,41 @@ func TestActivityDedupDisabledForwardsAgain(t *testing.T) {
 	}
 }
 
+func TestDryRunDoesNotOccupyDedupWindow(t *testing.T) {
+	pl, fs := newDedupPipeline(t, dedupMinutesPtr(360))
+	pl.Sink.DryRun = true
+	ingestDedupMessage(t, pl, "点这里领券 https://example.com/dry-run", 1000)
+	if err := pl.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	pl.Sink.DryRun = false
+	ingestDedupMessage(t, pl, "点这里领券 https://example.com/dry-run", 1060)
+	if err := pl.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fs.sent) != 1 {
+		t.Fatalf("演练不应占用去重窗口：%v", fs.sent)
+	}
+}
+
+func TestRateLimitedForwardDoesNotOccupyDedupWindow(t *testing.T) {
+	pl, fs := newDedupPipeline(t, dedupMinutesPtr(360))
+	pl.Sink.MaxPerHour = 0
+	pl.Sink.DailyCap = 0
+	ingestDedupMessage(t, pl, "点这里领券 https://example.com/rate-limit", 1000)
+	if err := pl.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	pl.Sink.SetLimits(20, 200)
+	ingestDedupMessage(t, pl, "点这里领券 https://example.com/rate-limit", 1060)
+	if err := pl.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fs.sent) != 1 {
+		t.Fatalf("限流未发出时不应占用去重窗口：%v", fs.sent)
+	}
+}
+
 func TestActivityDedupUsesNormalizedTextWithoutURL(t *testing.T) {
 	pl, fs := newDedupPipeline(t, dedupMinutesPtr(360))
 	ingestDedupMessage(t, pl, "淘宝搜 小宝盒，立刻领券！", 1000)
@@ -155,20 +190,28 @@ func TestActivityDedupRecoversAfterRestart(t *testing.T) {
 	}
 
 	now := time.Now().Unix()
+	var senders []*fakeSender
 	var lastFS *fakeSender
 	pl := open()
 	lastFS = pl.Sink.Sender.(*fakeSender)
+	senders = append(senders, lastFS)
 	ingestDedupMessage(t, pl, "点这里领券 https://example.com/restart", now-60)
 	if err := pl.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
 	pl = open()
+	lastFS = pl.Sink.Sender.(*fakeSender)
+	senders = append(senders, lastFS)
 	ingestDedupMessage(t, pl, "点这里领券 https://example.com/restart", now)
 	if err := pl.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(lastFS.sent); n != 0 {
-		t.Fatalf("重启后 6 小时内不应再次转发，实际发送 %d 条", n)
+	total := 0
+	for _, fs := range senders {
+		total += len(fs.sent)
+	}
+	if total != 1 {
+		t.Fatalf("首次应转发 1 条且重启后不重复，实际发送 %d 条", total)
 	}
 }

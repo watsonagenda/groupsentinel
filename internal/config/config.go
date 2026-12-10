@@ -40,6 +40,7 @@ type Config struct {
 type Activity struct {
 	Enabled       *bool `yaml:"enabled"`        // 缺省 true：启用活动偏好策略
 	PromoteSimple *bool `yaml:"promote_simple"` // 缺省 true：简单活动即使模型只给 2 也升级为转发
+	DedupMinutes  *int  `yaml:"dedup_minutes"`  // 缺省 360：同一活动窗口内只转发一次；0 关闭
 }
 
 // Cluster 让判定能看到同一发送者的较早消息（同一活动常被拆成几条发，如「水多水多」黑话）。
@@ -184,6 +185,14 @@ func (c *Config) ActivityEnabled() bool { return c.Activity.Enabled == nil || *c
 // ActivityPromoteEnabled 报告简单活动是否允许升级为转发（缺省允许）。
 func (c *Config) ActivityPromoteEnabled() bool {
 	return c.Activity.PromoteSimple == nil || *c.Activity.PromoteSimple
+}
+
+// ActivityDedupWindow 报告跨批次活动去重窗口；0 表示关闭。
+func (c *Config) ActivityDedupWindow() time.Duration {
+	if c.Activity.DedupMinutes == nil {
+		return 0
+	}
+	return time.Duration(*c.Activity.DedupMinutes) * time.Minute
 }
 
 // ClusterEnabled 报告是否启用「同一发送者上文」聚类（缺省启用）。
@@ -508,6 +517,10 @@ func (c *Config) applyDefaults() {
 	if c.Cluster.WindowSeconds <= 0 {
 		c.Cluster.WindowSeconds = 600
 	}
+	if c.Activity.DedupMinutes == nil {
+		minutes := 360
+		c.Activity.DedupMinutes = &minutes
+	}
 	if c.Verify.MaxPerHour <= 0 {
 		c.Verify.MaxPerHour = 10
 	}
@@ -571,6 +584,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Cluster.WindowSeconds < 30 || c.Cluster.WindowSeconds > 86400 {
 		return fmt.Errorf("cluster.window_seconds 应在 30–86400 秒之间（当前 %d）", c.Cluster.WindowSeconds)
+	}
+	if c.Activity.DedupMinutes != nil {
+		minutes := *c.Activity.DedupMinutes
+		if minutes < 0 || minutes > 10080 {
+			return fmt.Errorf("activity.dedup_minutes 应为 0（关闭）或 1–10080 分钟（当前 %d）", minutes)
+		}
 	}
 	if c.VerifyEnabled() {
 		switch strings.ToLower(strings.TrimSpace(c.Verify.Search.Provider)) {

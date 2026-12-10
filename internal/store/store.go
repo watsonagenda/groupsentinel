@@ -59,6 +59,7 @@ type Verdict struct {
 	ActivityKind string `json:"activity_kind,omitempty"` // direct_claim / keyword_search / reservation / checkin / complex_spend / other
 	Effort       string `json:"effort,omitempty"`        // low / medium / high
 	Fragment     bool   `json:"fragment,omitempty"`      // 同一活动的补充碎片，不单独转发
+	Forwarded    bool   `json:"forwarded,omitempty"`     // 已在正式模式成功外发（演练/限流不标记）
 	VerifyStatus string `json:"verify_status,omitempty"` // ok / suspect / error / quota
 	VerifyNote   string `json:"verify_note,omitempty"`   // 核实结论（含价格线索）
 }
