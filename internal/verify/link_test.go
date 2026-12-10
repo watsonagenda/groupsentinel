@@ -53,7 +53,7 @@ func TestLinkCheckerFailOpenForForbiddenOrNetworkError(t *testing.T) {
 	if res := lc.Check(context.Background(), srv.URL); res.Status != "error" {
 		t.Fatalf("403 只是无法判断，不应降级：%+v", res)
 	}
-	if res := lc.Check(context.Background(), srv.URL+"/closed"); res.Status != "error" {
+	if res := lc.Check(context.Background(), "http://127.0.0.1/closed"); res.Status != "error" {
 		t.Fatalf("网络失败应 fail-open：%+v", res)
 	}
 }
