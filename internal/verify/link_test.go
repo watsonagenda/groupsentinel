@@ -9,9 +9,8 @@ import (
 )
 
 func newTestLinkChecker() *linkChecker {
-	lc := NewLinkChecker(Options{Timeout: time.Second})
-	lc.allowPrivate = true // httptest 只能监听回环；安全策略单独测。
-	return lc
+	// httptest 只能监听回环；安全策略单独测。
+	return newLinkChecker(Options{Timeout: time.Second}, true)
 }
 
 func TestLinkCheckerUsesHeadAndClassifiesStatus(t *testing.T) {
