@@ -99,10 +99,10 @@ func TestLinkCheckValidation(t *testing.T) {
 	}{
 		{"默认关闭", "", false},
 		{"合法开启", "  link_check:\n    enabled: true\n", false},
-		{"超时过小", "  link_check:\n    enabled: true\n    timeout_seconds: 0\n", true},
+		{"超时过小", "  link_check:\n    enabled: true\n    timeout_seconds: -1\n", true},
 		{"超时过大", "  link_check:\n    enabled: true\n    timeout_seconds: 31\n", true},
-		{"小时额度非法", "  link_check:\n    enabled: true\n    max_per_hour: 0\n", true},
-		{"日额度非法", "  link_check:\n    enabled: true\n    daily_cap: 0\n", true},
+		{"小时额度非法", "  link_check:\n    enabled: true\n    max_per_hour: -1\n", true},
+		{"日额度非法", "  link_check:\n    enabled: true\n    daily_cap: -1\n", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

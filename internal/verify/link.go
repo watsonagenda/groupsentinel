@@ -45,7 +45,11 @@ type linkChecker struct {
 	cache    map[string]linkCacheEntry
 }
 
-func NewLinkChecker(o Options) *linkChecker {
+func NewLinkChecker(o Options) LinkChecker {
+	return newLinkChecker(o, false)
+}
+
+func newLinkChecker(o Options, allowPrivate bool) *linkChecker {
 	if o.Timeout <= 0 {
 		o.Timeout = 5 * time.Second
 	}
@@ -65,7 +69,7 @@ func NewLinkChecker(o Options) *linkChecker {
 			if err != nil {
 				return fmt.Errorf("链接检查地址无效: %w", err)
 			}
-			if isForbiddenIP(ap.Addr()) {
+			if !allowPrivate && isForbiddenIP(ap.Addr()) {
 				return fmt.Errorf("链接检查禁止访问内网地址 %s", ap.Addr())
 			}
 			return nil
@@ -76,6 +80,7 @@ func NewLinkChecker(o Options) *linkChecker {
 		maxPerHour: o.MaxPerHour,
 		dailyCap:   o.DailyCap,
 		log:        o.Log,
+		allowPrivate: allowPrivate,
 		cache:      make(map[string]linkCacheEntry),
 		hc: &http.Client{
 			Timeout: o.Timeout,
