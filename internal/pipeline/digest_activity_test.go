@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -46,5 +47,38 @@ func TestDigestSeparatesCheckinAndSpendActivities(t *testing.T) {
 	}
 	if !strings.Contains(digest, "普通群聊补充") || !strings.Contains(digest, "点开领红包") {
 		t.Fatalf("其它日报内容不应被移除：\n%s", digest)
+	}
+}
+
+func TestDigestActivitySectionCapsAtTen(t *testing.T) {
+	pl := newPipelineWith(t, stubClassifier{imp: func(string) int { return 2 }})
+	now := time.Now().Unix()
+	for i := 0; i < 11; i++ {
+		appendDigestRecord(t, pl, fmt.Sprintf("签到活动%d", i), now+int64(i),
+			"checkin", "日常签到")
+	}
+
+	digest := pl.DigestText(24)
+	if n := strings.Count(digest, "签到活动"); n != 10 {
+		t.Fatalf("活动板块最多展示 10 条，得到 %d：\n%s", n, digest)
+	}
+	if !strings.Contains(digest, "签到活动10") {
+		t.Fatalf("活动板块应保留最新消息：\n%s", digest)
+	}
+	if strings.Contains(digest, "签到活动0") {
+		t.Fatalf("活动板块应裁掉最旧消息：\n%s", digest)
+	}
+}
+
+func TestDigestActivitySectionWithoutRegularDigest(t *testing.T) {
+	pl := newPipelineWith(t, stubClassifier{imp: func(string) int { return 2 }})
+	appendDigestRecord(t, pl, "每日签到领积分", time.Now().Unix(), "checkin", "日常签到")
+
+	digest := pl.DigestText(24)
+	if !strings.Contains(digest, "每日签到领积分") {
+		t.Fatalf("只有活动时日报仍应展示活动板块：\n%s", digest)
+	}
+	if strings.Contains(digest, "本时段没有中等重要度的消息") {
+		t.Fatalf("有活动时不得误报没有中等重要度消息：\n%s", digest)
 	}
 }

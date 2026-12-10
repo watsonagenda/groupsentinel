@@ -584,6 +584,7 @@ func (p *Pipeline) DigestText(hours int) string {
 	records, bySeq := p.Store.Snapshot()
 	counts := map[string]int{"total": 0, "immediate": 0, "digest": 0, "ignored": 0}
 	var digest []store.Record
+	var activities []store.Record
 	var uncertain []store.Record
 	for _, r := range records {
 		// 只统计/展示当前监控白名单内的群：群从白名单移除后，
@@ -606,6 +607,9 @@ func (p *Pipeline) DigestText(hours int) string {
 			digest = append(digest, r)
 		case v.Importance == 2 && v.Uncertain:
 			uncertain = append(uncertain, r)
+		case v.Importance == 2 && isCheckinOrSpend(v.ActivityKind):
+			counts["digest"]++
+			activities = append(activities, r)
 		case v.Importance == 2:
 			counts["digest"]++
 			digest = append(digest, r)
@@ -630,21 +634,39 @@ func (p *Pipeline) DigestText(hours int) string {
 			lines = append(lines, fmt.Sprintf("· 还有 %d 条未列出", len(uncertain)-n))
 		}
 	}
-	if len(digest) == 0 {
+	if len(digest) == 0 && len(activities) == 0 {
 		return strings.Join(append(lines, "本时段没有中等重要度的消息。", "在目标群发「帮助」查看命令"), "\n")
 	}
-	start := len(digest) - 20
-	if start < 0 {
-		start = 0
+	if len(activities) > 0 {
+		start := len(activities) - 10
+		if start < 0 {
+			start = 0
+		}
+		lines = append(lines, "签到 / 花钱活动（最近 10 条）：")
+		for _, r := range activities[start:] {
+			v := bySeq[r.Seq]
+			lines = append(lines, fmt.Sprintf("- [%d] %s | %s：%s（%s）",
+				r.Seq, groupOf(r), senderOf(r), truncate(r.Text, 60), v.Reason))
+		}
 	}
-	lines = append(lines, "本次日报（最近 20 条）：")
-	for _, r := range digest[start:] {
-		v := bySeq[r.Seq]
-		lines = append(lines, fmt.Sprintf("- [%d] %s | %s：%s（%s）",
-			r.Seq, groupOf(r), senderOf(r), truncate(r.Text, 60), v.Reason))
+	if len(digest) > 0 {
+		start := len(digest) - 20
+		if start < 0 {
+			start = 0
+		}
+		lines = append(lines, "本次日报（最近 20 条）：")
+		for _, r := range digest[start:] {
+			v := bySeq[r.Seq]
+			lines = append(lines, fmt.Sprintf("- [%d] %s | %s：%s（%s）",
+				r.Seq, groupOf(r), senderOf(r), truncate(r.Text, 60), v.Reason))
+		}
 	}
 	lines = append(lines, "纠正方式：在目标群发「重要 编号」/「垃圾 编号」")
 	return strings.Join(lines, "\n")
+}
+
+func isCheckinOrSpend(kind string) bool {
+	return kind == "checkin" || kind == "complex_spend"
 }
 
 func groupOf(r store.Record) string {
