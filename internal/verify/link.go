@@ -86,16 +86,16 @@ func NewLinkChecker(o Options) *linkChecker {
 				ResponseHeaderTimeout: o.Timeout,
 				DisableKeepAlives:     true,
 			},
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 3 {
-					return errors.New("重定向次数过多")
-				}
-				if safeLinkURL(req.URL.String(), l.allowPrivate) == nil {
-					return fmt.Errorf("重定向目标不安全：%s", req.URL)
-				}
-				return nil
-			},
 		},
+	}
+	lc.hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 3 {
+			return errors.New("重定向次数过多")
+		}
+		if safeLinkURL(req.URL.String(), lc.allowPrivate) == nil {
+			return fmt.Errorf("重定向目标不安全：%s", req.URL)
+		}
+		return nil
 	}
 	return lc
 }
@@ -173,10 +173,6 @@ func safeLinkURL(raw string, allowPrivate bool) *url.URL {
 func isForbiddenIP(ip netip.Addr) bool {
 	return ip.IsUnspecified() || ip.IsLoopback() || ip.IsPrivate() ||
 		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
-}
-
-func firstURL(text string) string {
-	return strings.TrimRight(urlRe.FindString(text), ".,;，。！？)】》\"'")
 }
 
 func (l *linkChecker) cached(key string) (LinkResult, bool) {
