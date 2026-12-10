@@ -382,6 +382,7 @@ app:
 - **碎片合并**：同一个活动常被拆成几条发（第一条说活动，第二条说「水多水多」——黑话，意思是奖品多）。判定时会把同一发送者最近 10 分钟内的消息一起交给模型，碎片本身不会单独转发；同批里能看出的重复活动只发一条（跨批次仍可能重复，属已知边界）。
 - **自动升降级**：模型把简单活动只判成「日报」级别时，群哨会自动升级为立即转发（配置 `activity.promote_simple`）；签到和要花钱的即使模型判高了也会被压回日报。模型拿不准时仍然进「待定」，这条红线不受影响。
 - **转发前核实（可选，默认关闭）**：重要消息在转发前，用搜索服务查证「活动是否真实存在」，存疑的降级进日报；有每小时 / 每天配额和 24 小时缓存，搜索服务出错时照常转发。开启方法见 [FAQ](#常见问题-faq) 里「转发前核实」一条。
+- **链接可达性（可选，默认关闭）**：在转发前核实里打开 `verify.link_check.enabled: true` 后，消息里的第一个 HTTP(S) 链接会收到一次 HEAD 请求；404 / 410 视为存疑并降级进日报，其它网络错误照常转发。它不抓取正文，也不访问内网地址。
 
 配置开关：`activity.enabled`（活动偏好总开关）、`activity.promote_simple`（简单活动自动升级）、`cluster.enabled` 与 `cluster.window_seconds`（碎片合并的上下文窗口）。
 
@@ -484,6 +485,7 @@ qunshao app 这个「总管」本身约 15MB、CPU 接近 0；模型代理约 50
 - **活动偏好（v0.4，默认开）**：模型给每条消息额外标注活动类型（`activity_kind`：direct_claim / keyword_search / reservation / checkin / complex_spend / other）、参与成本（`effort`）和是否碎片（`fragment`）。群哨据此执行政策：简单活动（direct_claim / keyword_search / reservation 且 effort 不是 high）在 `activity.promote_simple: true` 时会从 2 升到 3；checkin / complex_spend / effort=high 一律压到 ≤ 2；碎片（fragment）永不单独转发。`activity.enabled: false` 可整体关掉这套升降级。
 - **碎片上下文（v0.4，默认开）**：判定时把同一发送者 `cluster.window_seconds`（默认 600 秒）内的较早消息随批送给模型，让它读懂「同一活动拆几条发」；这不会延迟转发（仍然按 `batch` 的攒批节奏走），跨窗口的碎片仍可能重复，属已知边界。
 - **核实（v0.4，默认关）**：`verify.enabled: true` 后，重要度 ≥ 3 的**实时消息**转发前走「搜索 + 判定」。搜索服务商三选一：`bocha`（默认 `https://api.bocha.cn/v1/web-search`）/ `zhipu`（`https://open.bigmodel.cn/api/paas/v4/web_search`）/ `tavily`（`https://api.tavily.com/search`）；密钥建议环境变量 `QUNSHAO_VERIFY_SEARCH_KEY`。可用 `verify.llm` 指定第二个便宜模型做判定（不写就用主模型，建议用环境变量 `QUNSHAO_VERIFY_LLM_API_KEY`）。`max_per_hour`（默认 10）/ `daily_cap`（默认 50）控额度，`timeout_seconds`（默认 12）/ `max_results`（默认 5）控单次核实；24 小时缓存按查询词去重。核实结论附在转发文本末尾（「核实：……」）；**搜索失败、额度用尽、判定不确定都照常转发**（fail-open），价格只是搜索线索，不是全网比价。日报不走核实。
+- **链接可达性（可选，默认关）**：`verify.link_check.enabled: true` 时只对消息里的第一个 HTTP(S) 链接发 HEAD，最多 3 次重定向；404 / 410 降级，其它错误照常转发。它有自己的小时 / 日额度和缓存；内网、回环、链路本地地址和非标准端口都会拒绝。
 
 </details>
 

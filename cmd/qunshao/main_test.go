@@ -44,4 +44,7 @@ func TestInitTemplateLoads(t *testing.T) {
 	if cfg.WebUI.Port != 8092 || cfg.Train.TargetCount != 400 || cfg.Train.MinConfirmed != 30 {
 		t.Fatalf("webui/train 默认值不对：%+v %+v", cfg.WebUI, cfg.Train)
 	}
+	if cfg.LinkCheckEnabled() {
+		t.Fatal("链接可达性检查模板应默认关闭")
+	}
 }

@@ -254,15 +254,29 @@ func runCtx(base context.Context, cfgPath string, opt runOpts) error {
 		} else {
 			return errors.New("verify.enabled 需要可用的分类模型（或单独配置 verify.llm）")
 		}
+		var linkChecker verify.LinkChecker
+		if cfg.LinkCheckEnabled() {
+			linkChecker = verify.NewLinkChecker(verify.Options{
+				Timeout:    time.Duration(cfg.Verify.LinkCheck.TimeoutSeconds) * time.Second,
+				MaxPerHour: cfg.Verify.LinkCheck.MaxPerHour,
+				DailyCap:   cfg.Verify.LinkCheck.DailyCap,
+				Log:        log.Printf,
+			})
+		}
 		verifier = verify.New(verify.Options{
 			Searcher:   searcher,
 			Judge:      judge,
+			LinkChecker: linkChecker,
 			MaxPerHour: cfg.Verify.MaxPerHour,
 			DailyCap:   cfg.Verify.DailyCap,
 			Timeout:    cfg.VerifyTimeout(),
 			MaxResults: cfg.Verify.MaxResults,
 			Log:        log.Printf,
 		})
+		if cfg.LinkCheckEnabled() {
+			log.Printf("[verify] 链接可达性检查已启用（每小时最多 %d 次）；链接主机将收到 HEAD 请求",
+				cfg.Verify.LinkCheck.MaxPerHour)
+		}
 		log.Printf("[verify] 转发前核实已启用（%s，每小时最多 %d 次）；消息关键词会发送到搜索服务",
 			cfg.Verify.Search.Provider, cfg.Verify.MaxPerHour)
 	}
