@@ -36,7 +36,8 @@ func newDedupPipeline(t *testing.T, minutes *int) (*Pipeline, *fakeSender) {
 		t.Fatal(err)
 	}
 	fs := &fakeSender{}
-	sk := &sink.Sink{GroupID: "sink", DryRun: false, MaxPerHour: 20, DailyCap: 200, Sender: fs}
+	sk := &sink.Sink{GroupID: "sink", DryRun: false, MaxPerHour: 20, DailyCap: 200, Sender: fs,
+		Log: func(string, ...any) {}}
 	clf := fixedClassifier{v: llm.Verdict{Importance: 3, Category: "活动", By: "llm",
 		ActivityKind: "keyword_search", Effort: "low"}}
 	return New(cfg, st, engine, clf, sk), fs
