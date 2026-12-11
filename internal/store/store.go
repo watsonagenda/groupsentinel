@@ -698,6 +698,17 @@ func (s *Store) LoadProfile() (string, bool, error) {
 	return string(data), true, nil
 }
 
+// DeleteProfile 删除生成画像；文件不存在视为已清空。
+func (s *Store) DeleteProfile() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := os.Remove(filepath.Join(s.dir, "profile.md"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
 func writeFileAtomic(path string, data []byte) error {
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {

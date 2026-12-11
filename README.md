@@ -445,7 +445,7 @@ qunshao app 这个「总管」本身约 15MB、CPU 接近 0；模型代理约 50
 2. **手动调整**：分得不对就拖动卡片（或点选后按 1–4）；可按范围（24 小时 / 3 天 / 7 天 / 全部）和分类过滤；复杂情况点「备注」写清楚——带备注的样本在学习时权重最高。
 3. **效果检查**：点「效果检查」看一致率、AI 判断和你判断的对照表，以及最要命的两类样例——漏报（AI 判得比你轻：它说忽略/日报，你改成了转发）与误报（AI 判得比你重：它建议转发，你降级了）。认可就点「去分析」，把它学成规则。
 
-想系统性地教它：在「采样」页开始一次采样（默认 400 条 / 7 天，先到为准），期间消息只入库、不产生任何 QQ 发送；采样结束后进入同样的四列确认板逐条纠正；确认够数后在「分析」页提炼画像与规则——**规则一律以停用草稿落库，启用哪几条由你决定**。机制页还能对规则做「回放」：立刻算出它会误伤多少你标过的消息。
+想系统性地教它：在「采样」页开始一次采样（默认 400 条 / 7 天，先到为准），期间消息只入库、不产生任何 QQ 发送；采样结束后进入同样的四列确认板逐条纠正；确认够数后在「分析」页提炼画像与规则——**规则一律以停用草稿落库，启用哪几条由你决定**。机制页能直接查看 / 编辑画像，也能一键清空生成画像；对规则做「回放」时，立刻算出它会误伤多少你标过的消息。画像会随每次判定发送给你配置的模型服务，清空后回退到 `config.yaml` 里的基础兴趣描述。
 
 日常运行时，模型拿不准的消息不外发，落在「待定」列等你裁决——你每判一条，它就多学一条。面板保存的修改写入 `config.overrides.yaml`（覆盖 `config.yaml`），重启生效。
 
@@ -478,7 +478,7 @@ qunshao app 这个「总管」本身约 15MB、CPU 接近 0；模型代理约 50
 
 - **协议端**：群哨通过 OneBot 11 反向 WebSocket（默认 `ws://127.0.0.1:8091`）接收消息。协议端需登录小号并配置同一个 `access_token`。群哨不附带协议端、不修改 QQ 客户端。macOS 上常见的做法是用 QQ 客户端配合 NapCat 的 macOS 版；Windows / Linux 可选 NapCat / Lagrange.OneBot / LLOneBot 等——请从各项目文档给出的来源获取，避免来路不明的改包，安装以各自文档为准。
 - **配置优先级**：内置默认值 < `config.yaml` < `config.overrides.yaml`（面板保存的改动，与 config.yaml 同在部署目录）< 环境变量（`QUNSHAO_LLM_API_KEY` / `QUNSHAO_SOURCE_ACCESS_TOKEN`）。删除 `config.overrides.yaml` 即全部回退到 `config.yaml`。
-- **数据文件**：`storage.path`（默认 `data/`）下为纯文本（多数是 NDJSON）：`messages.ndjson`（消息）、`verdicts.ndjson`（判定）、`labels.ndjson`（你的纠正）、`rules.ndjson`（运行期与已采纳规则）、`analysis.ndjson`（分析）、`profile.md`（画像）、`train_session.json`（采样会话）、`webui_token`（面板令牌）、`webui_secret`（面板会话密钥）。可人工检视、可随时备份；删除 `analysis.ndjson`、`profile.md`、`labels.ndjson` 与 `rules.ndjson` 即回到「没学过」的状态（纠正样本和已启用规则也会一并清掉）。
+- **数据文件**：`storage.path`（默认 `data/`）下为纯文本（多数是 NDJSON）：`messages.ndjson`（消息）、`verdicts.ndjson`（判定）、`labels.ndjson`（你的纠正）、`rules.ndjson`（运行期与已采纳规则）、`analysis.ndjson`（分析）、`profile.md`（生成画像，可在「机制」页编辑或清空）、`train_session.json`（采样会话）、`webui_token`（面板令牌）、`webui_secret`（面板会话密钥）。可人工检视、可随时备份；删除 `analysis.ndjson`、`profile.md`、`labels.ndjson` 与 `rules.ndjson` 即回到「没学过」的状态（纠正样本和已启用规则也会一并清掉）。
 - **`qunshao app` 附加文件**：`data/app_state.json`（受管子进程 PID，异常退出后据此清理）、`data/app.pid`（监督器 pid）、`data/app-logs/`（伴随进程日志，8MB 滚动）。
 - **出口分级**：`importance ≥ 3` 立刻转发到目标群；`== 2` 进日报；其余只记录不打扰。拿不准（uncertain）一律进「待定」，绝不主动发到群里。
 - **活动偏好（v0.4，默认开）**：模型给每条消息额外标注活动类型（`activity_kind`：direct_claim / keyword_search / reservation / checkin / complex_spend / other）、参与成本（`effort`）和是否碎片（`fragment`）。群哨据此执行政策：简单活动（direct_claim / keyword_search / reservation 且 effort 不是 high）在 `activity.promote_simple: true` 时会从 2 升到 3；checkin / complex_spend / effort=high 一律压到 ≤ 2；碎片（fragment）永不单独转发。`activity.enabled: false` 可整体关掉这套升降级。

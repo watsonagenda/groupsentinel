@@ -16,11 +16,7 @@ export async function render(main) {
       '这套筛选机制决定什么消息进入日报、什么消息立刻转发。规则越细越好——「通常不重要，但出现…时例外」比一刀切靠谱。')));
 
   // 画像
-  main.appendChild(h('section', { class: 'panel' },
-    h('div', { class: 'panel-head' },
-      h('h2', {}, '个人画像'),
-      h('span', { class: 'sub' }, '由分析生成；每次判定都会带上它')),
-    h('pre', { class: 'profile' }, status.profile || '（还没有画像。完成一次「采样 → 分析 → 采纳」后会自动生成。）')));
+  main.appendChild(profilePanel(status.profile || '', () => render(main)));
 
   // 规则列表
   const list = h('div', { class: 'rule-list' });
@@ -38,6 +34,54 @@ export async function render(main) {
 
   // 助理
   main.appendChild(assistantPanel(() => render(main)));
+}
+
+function profilePanel(profile, refresh) {
+  const text = h('textarea', {
+    class: 'textarea', rows: 8,
+    placeholder: '只关心：截止时间、限时优惠、免单或简单活动。不关心：广告、拉票、日常灌水。',
+  });
+  text.value = profile;
+
+  const save = h('button', {
+    class: 'btn primary',
+    onclick: async () => {
+      try {
+        await api.put('/api/v1/profile', { profile: text.value });
+        toast('画像已保存');
+        await refresh();
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    },
+  }, '保存画像');
+
+  const clearBtn = h('button', {
+    class: 'btn danger-ghost',
+    onclick: async () => {
+      const ok = await modal('清空生成画像？', '将删除 profile.md，并回退到 config.yaml 里的基础兴趣描述。不会删除消息和纠正记录。', [
+        { label: '取消', value: null, kind: 'ghost' },
+        { label: '清空', value: 'ok', kind: 'danger' },
+      ]);
+      if (ok !== 'ok') return;
+      try {
+        await api.del('/api/v1/profile');
+        toast('生成画像已清空');
+        await refresh();
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    },
+  }, '清空生成画像');
+
+  return h('section', { class: 'panel' },
+    h('div', { class: 'panel-head' },
+      h('h2', {}, '个人画像'),
+      h('span', { class: 'sub' }, '可编辑 · 保存在本机 profile.md')),
+    h('p', { class: 'sub' },
+      '画像会随每次判定发送给你配置的模型服务（如果模型在云端，就会离开本机）。清空后回退到 config.yaml 的基础兴趣描述。'),
+    text,
+    h('div', { class: 'row' }, save, clearBtn));
 }
 
 function ruleRow(r, refresh) {
