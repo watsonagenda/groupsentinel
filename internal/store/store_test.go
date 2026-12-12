@@ -189,6 +189,33 @@ func TestMissingFilesAreTolerated(t *testing.T) {
 	}
 }
 
+func TestProfileLifecycle(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if _, ok, err := st.LoadProfile(); err != nil || ok {
+		t.Fatalf("空存储不应有画像：ok=%v err=%v", ok, err)
+	}
+	if err := st.SaveProfile("只关心截止与限时优惠"); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, _ := st.LoadProfile(); !ok || got != "只关心截止与限时优惠" {
+		t.Fatalf("画像应保存并读取：%v %q", ok, got)
+	}
+	if err := st.DeleteProfile(); err != nil {
+		t.Fatalf("删除画像失败：%v", err)
+	}
+	if _, ok, err := st.LoadProfile(); err != nil || ok {
+		t.Fatalf("删除后不应再有画像：ok=%v err=%v", ok, err)
+	}
+	if err := st.DeleteProfile(); err != nil {
+		t.Fatalf("重复删除应成功：%v", err)
+	}
+}
+
 func TestLabelV2Compat(t *testing.T) {
 	dir := t.TempDir()
 	old := "{\"seq\":1,\"label\":\"重要\",\"ts\":1}\n"
