@@ -60,16 +60,24 @@ func (s *Sink) SetLimits(perHour, dailyCap int) {
 
 // Forward 转发一条重要消息；触发限流时静默跳过（内容已在库里，进日报仍可见）。
 func (s *Sink) Forward(ctx context.Context, msg model.Message, v llm.Verdict) error {
+	_, err := s.TryForward(ctx, msg, v)
+	return err
+}
+
+// TryForward 转发一条重要消息，并告知调用方是否真的进入了发送路径。
+// 演练模式和触发限流都返回 sent=false；只有真实调用 Sender 成功才是 true。
+func (s *Sink) TryForward(ctx context.Context, msg model.Message, v llm.Verdict) (bool, error) {
 	if s.dryRun() {
 		// 演练模式不占用转发配额，否则演练几天会把正式启动后的额度悄悄用掉。
 		s.Log("[演练] 将转发到群 %s：%s", s.GroupID, truncate(msg.Text, 60))
-		return nil
+		return false, nil
 	}
 	if !s.reserve() {
 		s.Log("触发转发限流，本条留在库里等日报")
-		return nil
+		return false, nil
 	}
-	return s.Sender.SendGroupText(ctx, s.GroupID, Format(msg, v))
+	err := s.Sender.SendGroupText(ctx, s.GroupID, Format(msg, v))
+	return err == nil, err
 }
 
 func (s *Sink) reserve() bool {

@@ -4,11 +4,13 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/watsonagenda/groupsentinel/internal/config"
 	"github.com/watsonagenda/groupsentinel/internal/llm"
@@ -36,16 +38,17 @@ type Pipeline struct {
 	// OnIngest 在一条新消息成功入库后调用（供训练会话计数）。
 	OnIngest func(seq int64)
 
-	mu         sync.Mutex
-	buf        []model.Message
-	recent     map[int64]model.Message
-	recentList []int64
-	labels     []store.LabelRecord
-	profile    string
-	hints      []string
-	analysisEx []llm.Example
-	lastFlush  time.Time
-	verifier   Verifier
+	mu           sync.Mutex
+	buf          []model.Message
+	recent       map[int64]model.Message
+	recentList   []int64
+	labels       []store.LabelRecord
+	profile      string
+	hints        []string
+	analysisEx   []llm.Example
+	lastFlush    time.Time
+	verifier     Verifier
+	seenActivity map[string]time.Time
 }
 
 // Verifier 在重要消息转发前做可选核实；internal/verify.Service 实现它。
@@ -62,16 +65,19 @@ func (p *Pipeline) SetVerifier(v Verifier) {
 
 func New(cfg *config.Config, st *store.Store, engine *rules.Engine,
 	classifier llm.Classifier, sk *sink.Sink) *Pipeline {
-	return &Pipeline{
-		Cfg:       cfg,
-		Store:     st,
-		Rules:     engine,
-		LLM:       classifier,
-		Sink:      sk,
-		Log:       func(string, ...any) {},
-		recent:    make(map[int64]model.Message),
-		lastFlush: time.Now(),
+	p := &Pipeline{
+		Cfg:          cfg,
+		Store:        st,
+		Rules:        engine,
+		LLM:          classifier,
+		Sink:         sk,
+		Log:          func(string, ...any) {},
+		recent:       make(map[int64]model.Message),
+		seenActivity: make(map[string]time.Time),
+		lastFlush:    time.Now(),
 	}
+	p.seedActivityDedup()
+	return p
 }
 
 // Ingest 入库并跑规则；返回 true 表示已被丢弃（群外消息在此直接拦下，不落盘）。
@@ -214,6 +220,16 @@ func (p *Pipeline) Flush(ctx context.Context) error {
 			Uncertain: v.Uncertain, Confidence: v.Confidence,
 			ActivityKind: v.ActivityKind, Effort: v.Effort, Fragment: v.Fragment,
 		}
+		// 跨批次去重先于联网核实：重复内容不应消耗搜索额度。
+		dedupWindow := p.Cfg.ActivityDedupWindow()
+		if imp >= 3 && train == "" && p.Cfg.ActivityEnabled() && dedupWindow > 0 {
+			key := activityFingerprint(m.Text)
+			if p.activitySeen(key, time.Now(), dedupWindow) {
+				imp = 2
+				sv.Importance = 2
+				sv.Reason = appendReason(sv.Reason, "重复活动已在去重窗口内转发，本条进日报")
+			}
+		}
 		// 转发前核实：可选、fail-open——任何失败都照常转发；只有「存疑」才降级。
 		if imp >= 3 && train == "" && verifier != nil {
 			vctx, cancel := context.WithTimeout(ctx, p.verifyGuardTimeout())
@@ -232,8 +248,16 @@ func (p *Pipeline) Flush(ctx context.Context) error {
 			p.Log("写判定失败 seq=%d: %v", m.Seq, err)
 		}
 		if imp >= 3 && train == "" {
-			if err := p.Sink.Forward(ctx, m, v); err != nil {
+			sent, err := p.Sink.TryForward(ctx, m, v)
+			if err != nil {
 				p.Log("转发失败 seq=%d: %v", m.Seq, err)
+			} else if sent {
+				forwarded := sv
+				forwarded.Forwarded = true
+				if err := p.Store.AppendVerdict(forwarded); err != nil {
+					p.Log("写转发标记失败 seq=%d: %v", m.Seq, err)
+				}
+				p.rememberForwardedActivity(m)
 			}
 		}
 	}
@@ -676,6 +700,105 @@ func groupOf(r store.Record) string {
 		return r.GroupName
 	}
 	return r.GroupID
+}
+
+var activityURLRe = regexp.MustCompile(`https?://\S+`)
+
+// activityFingerprint 优先使用 URL；没有 URL 时压缩空白和标点后比较。
+// 这是有意保守的指纹：能拦明显重复，不尝试做语义相似度。
+func activityFingerprint(text string) string {
+	if raw := activityURLRe.FindString(text); raw != "" {
+		return normalizeActivityURL(raw)
+	}
+	var b strings.Builder
+	for _, r := range strings.ToLower(text) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return truncateRunes(b.String(), 160)
+}
+
+func normalizeActivityURL(raw string) string {
+	raw = strings.TrimRight(raw, `.,;，。！？)】》"'`)
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return raw
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Host = strings.ToLower(u.Host)
+	u.Fragment = ""
+	if u.Path == "/" {
+		u.Path = ""
+	}
+	return u.String()
+}
+
+// seedActivityDedup 从历史“已成功外发”的重要判定恢复跨批次去重。
+// 旧版本没有 Forwarded 标记，重启后第一轮仍可能重复，属升级边界。
+func (p *Pipeline) seedActivityDedup() {
+	window := p.Cfg.ActivityDedupWindow()
+	if window <= 0 || !p.Cfg.ActivityEnabled() {
+		return
+	}
+	records, verdicts := p.Store.Snapshot()
+	cutoff := time.Now().Add(-window)
+	for _, r := range records {
+		v := verdicts[r.Seq]
+		if !v.Forwarded || v.Importance < 3 || v.Uncertain || v.Mode != "" || r.TS == 0 {
+			continue
+		}
+		at := time.Unix(r.TS, 0)
+		if at.Before(cutoff) {
+			continue
+		}
+		p.seenActivity[activityFingerprint(r.Text)] = at
+	}
+}
+
+func (p *Pipeline) activitySeen(key string, now time.Time, ttl time.Duration) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pruneActivityLocked(now, ttl)
+	_, ok := p.seenActivity[key]
+	return ok
+}
+
+func (p *Pipeline) rememberForwardedActivity(msg model.Message) {
+	window := p.Cfg.ActivityDedupWindow()
+	if window <= 0 || !p.Cfg.ActivityEnabled() {
+		return
+	}
+	now := time.Now()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.seenActivity[activityFingerprint(msg.Text)] = now
+	p.pruneActivityLocked(now, window)
+}
+
+func (p *Pipeline) pruneActivityLocked(now time.Time, ttl time.Duration) {
+	cutoff := now.Add(-ttl)
+	for key, at := range p.seenActivity {
+		if at.Before(cutoff) {
+			delete(p.seenActivity, key)
+		}
+	}
+}
+
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
+func appendReason(reason, note string) string {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return note
+	}
+	return reason + "；" + note
 }
 
 func senderOf(r store.Record) string {
