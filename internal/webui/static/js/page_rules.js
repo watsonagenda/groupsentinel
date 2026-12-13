@@ -59,7 +59,7 @@ function profilePanel(profile, refresh) {
   const clearBtn = h('button', {
     class: 'btn danger-ghost',
     onclick: async () => {
-      const ok = await modal('清空生成画像？', '将删除 profile.md，并回退到 config.yaml 里的基础兴趣描述。不会删除消息和纠正记录。', [
+      const ok = await modal('清空生成画像？', '清空后只能通过重新分析生成，无法恢复。不会删除消息和纠正记录。', [
         { label: '取消', value: null, kind: 'ghost' },
         { label: '清空', value: 'ok', kind: 'danger' },
       ]);
