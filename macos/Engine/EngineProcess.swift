@@ -37,7 +37,6 @@ public final class EngineProcess: EngineManaging, @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.watsonagenda.qunshao.engineproc")
     private var stdoutBuffer = Data()
     private var handshakeDelivered = false
-    private var stopped = false
 
     public init(binaryURL: URL, workingDirectory: URL, stderrLogURL: URL? = nil) {
         self.binaryURL = binaryURL
@@ -113,12 +112,15 @@ public final class EngineProcess: EngineManaging, @unchecked Sendable {
     @discardableResult
     public func stop(gracePeriod: TimeInterval = EngineProcess.defaultGracePeriod) -> Bool {
         guard process.isRunning else { return true }
-        stopped = true
         let pid = process.processIdentifier
         // SIGTERM：让引擎走完整收尾（停监督器、停伴生进程）。
         // 先给进程组发，再补一发给引擎本身：引擎若自己 fork 了伴生进程，
         // 只打主 PID 会留下它们的子进程。
-        if kill(-pid, SIGTERM) != 0 {
+        // 只有当子进程确实是自己的进程组组长时才打整个组（Process 通常会把
+        // 子进程设为新组长；若与测试进程同组，说明这一轮没有新组长，
+        // 此时打 -pid 会打到自己所在的组，必须退回只打主 PID）。
+        let childIsLeader = getpgid(pid) == pid
+        if childIsLeader && kill(-pid, SIGTERM) != 0 {
             process.terminate()
         } else {
             kill(pid, SIGTERM)
@@ -128,7 +130,9 @@ public final class EngineProcess: EngineManaging, @unchecked Sendable {
             Thread.sleep(forTimeInterval: 0.1)
         }
         if process.isRunning {
-            kill(-pid, SIGKILL)
+            if childIsLeader {
+                kill(-pid, SIGKILL)
+            }
             kill(pid, SIGKILL)
             return false
         }
