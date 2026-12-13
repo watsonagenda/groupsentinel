@@ -11,16 +11,7 @@ import (
 	"github.com/watsonagenda/groupsentinel/internal/supervisor"
 )
 
-// panelHandshake 是引擎向宿主（Swift 壳）宣告面板就绪的一行 JSON。
-// 注意：token_path 只给路径，绝不内联令牌本体——令牌不进日志、URL 或进程参数。
-type panelHandshake struct {
-	PID        int    `json:"pid"`
-	PanelURL   string `json:"panel_url"`
-	TokenPath  string `json:"token_path"`
-	ConfigPath string `json:"config_path"`
-	Version    string `json:"version"`
-	API        int    `json:"api"`
-}
+// 握手结构体见 app.go 的 panelHandshake；这里只测它的序列化与字段约定。
 
 func handshakeLine(u string, tokenPath string, cfgPath string) string {
 	b, err := json.Marshal(panelHandshake{
