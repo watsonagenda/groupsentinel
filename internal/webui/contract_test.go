@@ -46,13 +46,16 @@ func contractFixtures(t *testing.T) map[string][]byte {
 		{Seq: 3, Importance: 2, Category: "签到", Reason: "日常签到", By: "llm",
 			ActivityKind: "checkin", Effort: "low"},
 	}
+	// 用「现在」让消息落在 24h 窗口内，输出阶段再归一化成固定值，
+	// 这样夹具既稳定，又不会因日期变化被窗口过滤掉。
+	fixedTS := time.Now().Unix()
 	records := []store.Record{
 		{GroupID: "group-1", GroupName: "测试群", SenderID: "10001", SenderName: "小明",
-			Text: "这张图是不是真的？", TS: time.Now().Unix()},
+			Text: "这张图是不是真的？", TS: fixedTS},
 		{GroupID: "group-1", GroupName: "测试群", SenderID: "10002", SenderName: "小红",
-			Text: "点开就能领会员 https://example.com/a", TS: time.Now().Unix()},
+			Text: "点开就能领会员 https://example.com/a", TS: fixedTS},
 		{GroupID: "group-1", GroupName: "测试群", SenderID: "10003", SenderName: "小刚",
-			Text: "今天签到一下", TS: time.Now().Unix()},
+			Text: "今天签到一下", TS: fixedTS},
 	}
 	for _, r := range records {
 		if _, err := st.AppendMessage(&r); err != nil {
@@ -101,9 +104,10 @@ func contractFixtures(t *testing.T) map[string][]byte {
 		if err := json.Unmarshal(out, &v); err != nil {
 			t.Fatalf("%s: 响应不是合法 JSON：%v", target, err)
 		}
-		// 夹具要可重复：临时目录路径每次不同，统一替换成固定占位。
+		// 夹具要可重复：临时目录路径、墙钟时间戳每次不同，统一替换成固定占位。
 		var generic any = v
 		normalizePaths(&generic, dir)
+		normalizeTimestamps(&generic, fixedTS)
 		if b, err := json.Marshal(generic); err == nil {
 			out = b
 		}
@@ -179,5 +183,37 @@ func normalizePaths(value *any, dir string) {
 		for i := range v {
 			normalizePaths(&v[i], dir)
 		}
+	}
+}
+
+// normalizeTimestamps 把生成时刻的时间戳换成固定值。
+// 只认明确的时间字段，避免误伤 counts 之类的数字。
+func normalizeTimestamps(value *any, generatedTS int64) {
+	const placeholder = int64(1797182400)
+	switch v := (*value).(type) {
+	case map[string]any:
+		for k, child := range v {
+			if isTimestampKey(k) {
+				if n, ok := child.(float64); ok && int64(n) == generatedTS {
+					v[k] = float64(placeholder)
+					continue
+				}
+			}
+			normalizeTimestamps(&child, generatedTS)
+			v[k] = child
+		}
+	case []any:
+		for i := range v {
+			normalizeTimestamps(&v[i], generatedTS)
+		}
+	}
+}
+
+func isTimestampKey(key string) bool {
+	switch key {
+	case "ts", "stored_at", "expires_at", "created_at", "started_at", "finished_at":
+		return true
+	default:
+		return false
 	}
 }

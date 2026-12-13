@@ -54,10 +54,17 @@ final class EngineProcessTests: XCTestCase {
 
     func testStopKillsStubbornProcessAfterGrace() throws {
         // 忽略 SIGTERM 的脚本：宽限期后必须被 SIGKILL 收掉。
+        // 注意：bash 对「等待中的 sleep」会把 TERM 延后处理，所以这里用
+        // 纯 bash 内建忙等（不 fork），确保整个进程组真的不响应 TERM。
         let script = try makeFakeEngine("""
+        #!/bin/bash
         trap '' TERM
-        while :; do sleep 0.05; done
+        while :; do :; done
         """)
+        // makeFakeEngine 已自带 `#!/bin/sh`，这里改用 bash 解释器。
+        try ("#!/bin/bash\ntrap '' TERM\nwhile :; do :; done\n")
+            .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         let process = EngineProcess(binaryURL: script, workingDirectory: tempDir)
         try process.start(onHandshake: { _ in }, onExit: { _ in })
         // 等它真正跑起来（无握手可等）
