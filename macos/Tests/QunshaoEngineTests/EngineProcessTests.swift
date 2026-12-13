@@ -54,14 +54,20 @@ final class EngineProcessTests: XCTestCase {
 
     func testStopKillsStubbornProcessAfterGrace() throws {
         // 忽略 SIGTERM 的进程：宽限期后必须被 SIGKILL 收掉。
-        // 用 bash 内建忙等（不 fork 子进程），并显式忽略 TERM。
+        // 用 python 装信号处理器，跨环境稳定忽略 TERM（不依赖 shell 的 trap 语义）。
         let script = tempDir.appendingPathComponent("stubborn-engine")
-        try "#!/bin/bash\ntrap '' TERM INT HUP\nwhile :; do :; done\n"
-            .write(to: script, atomically: true, encoding: .utf8)
+        try """
+        #!/usr/bin/env python3
+        import signal, time
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        while True:
+            time.sleep(0.05)
+        """.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         let process = EngineProcess(binaryURL: script, workingDirectory: tempDir)
         try process.start(onHandshake: { _ in }, onExit: { _ in })
-        XCTAssertTrue(waitUntil(3) { process.isRunning })
+        XCTAssertTrue(waitUntil(3) { process.isRunning }, "顽固进程应已启动")
 
         let pid = process.processIdentifier
         let ok = process.stop(gracePeriod: 0.5)
