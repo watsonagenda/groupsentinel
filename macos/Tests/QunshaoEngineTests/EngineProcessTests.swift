@@ -53,26 +53,20 @@ final class EngineProcessTests: XCTestCase {
     }
 
     func testStopKillsStubbornProcessAfterGrace() throws {
-        // 忽略 SIGTERM 的脚本：宽限期后必须被 SIGKILL 收掉。
-        // 注意：bash 对「等待中的 sleep」会把 TERM 延后处理，所以这里用
-        // 纯 bash 内建忙等（不 fork），确保整个进程组真的不响应 TERM。
-        let script = try makeFakeEngine("""
-        #!/bin/bash
-        trap '' TERM
-        while :; do :; done
-        """)
-        // makeFakeEngine 已自带 `#!/bin/sh`，这里改用 bash 解释器。
-        try ("#!/bin/bash\ntrap '' TERM\nwhile :; do :; done\n")
+        // 忽略 SIGTERM 的进程：宽限期后必须被 SIGKILL 收掉。
+        // 用 bash 内建忙等（不 fork 子进程），并显式忽略 TERM。
+        let script = tempDir.appendingPathComponent("stubborn-engine")
+        try "#!/bin/bash\ntrap '' TERM INT HUP\nwhile :; do :; done\n"
             .write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         let process = EngineProcess(binaryURL: script, workingDirectory: tempDir)
         try process.start(onHandshake: { _ in }, onExit: { _ in })
-        // 等它真正跑起来（无握手可等）
         XCTAssertTrue(waitUntil(3) { process.isRunning })
 
+        let pid = process.processIdentifier
         let ok = process.stop(gracePeriod: 0.5)
         XCTAssertFalse(ok, "不响应 SIGTERM 时应报告未体面退出")
-        XCTAssertTrue(waitUntil(3) { !process.isRunning }, "SIGKILL 后必须不在运行")
+        XCTAssertTrue(waitUntil(3) { !processGroupAlive(pid) }, "SIGKILL 后进程组必须为空")
     }
 
     func testExitIsReportedForCrash() throws {
@@ -113,6 +107,13 @@ final class EngineProcessTests: XCTestCase {
 }
 
 /// 用锁包一层，避免在并发闭包里直接改捕获变量（Swift 6 会报警）。
+/// 进程中是否还有该组（含组长）活着。
+func processGroupAlive(_ pid: Int32) -> Bool {
+    // kill(-pid, 0) 成功表示组里仍有进程；ESRCH 表示全空。
+    if kill(-pid, 0) == 0 { return true }
+    return errno != ESRCH
+}
+
 final class ExitCodeBox: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: Int32 = 0
