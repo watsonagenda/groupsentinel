@@ -113,6 +113,15 @@ public final class EngineClient: @unchecked Sendable {
         try await get("/api/v1/config")
     }
 
+    /// 效果检查（只读）。scopeHours 与 Web 面板的 SCOPES 取值一致。
+    public func getReviewStats(scopeHours: Int = 24, limit: Int = 1000) async throws -> ReviewStats {
+        let q: [URLQueryItem] = [
+            .init(name: "hours", value: String(scopeHours)),
+            .init(name: "limit", value: String(limit)),
+        ]
+        return try await get("/api/v1/reviews/stats", query: q)
+    }
+
     // MARK: - 底层实现
 
     private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [],

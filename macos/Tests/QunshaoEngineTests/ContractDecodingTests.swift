@@ -63,6 +63,40 @@ final class ContractDecodingTests: XCTestCase {
         XCTAssertEqual(c.allowGroups, ["group-1"])
     }
 
+    // MARK: - 看板与效果检查（第 2 步）
+
+    func testReviewStatsDecodes() throws {
+        let r = try decode(ReviewStats.self, "review_stats.json")
+        XCTAssertEqual(r.scopeHours, 24)
+        XCTAssertEqual(r.total, 3)
+        XCTAssertEqual(r.laneCount(.forward), 1)
+        XCTAssertEqual(r.suggestedCount(.deferred), 1)
+        XCTAssertEqual(r.agreeRate, 0)
+    }
+
+    func testBoardModelGroupsByLaneInWebOrder() throws {
+        let r = try decode(CardsResponse.self, "cards.json")
+        let board = BoardModel.make(r)
+        XCTAssertEqual(BoardModel.laneOrder, [.forward, .digest, .deferred, .ignore])
+        XCTAssertEqual(board.count(in: .deferred), 1)
+        XCTAssertEqual(board.count(in: .forward), 1)
+        XCTAssertEqual(board.count(in: .digest), 1)
+        // 同批内按 seq 逆序：新消息在前
+        let seqs = board.cards(in: .forward).map(\.seq)
+        XCTAssertEqual(seqs, seqs.sorted(by: >))
+    }
+
+    func testEmptyStatsDefaultsAreSafe() throws {
+        // 服务端在完全没有数据时返回的结构也必须能解码且计为 0。
+        let json = """
+        {"scope_hours":24,"total":0,"lane_counts":{},"suggested_counts":{},"matrix":{}}
+        """
+        let r = try JSONDecoder().decode(ReviewStats.self, from: Data(json.utf8))
+        XCTAssertEqual(r.total, 0)
+        XCTAssertEqual(r.laneCount(.deferred), 0)
+        XCTAssertFalse(r.agreeRate.isNaN)
+    }
+
     func testToleranceToUnknownAndMissingFields() throws {
         // 服务端以后加字段、删可选字段，旧壳都不能崩。
         let json = """

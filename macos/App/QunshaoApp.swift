@@ -12,11 +12,15 @@ struct QunshaoApp: App {
 
     var body: some Scene {
         WindowGroup("群哨（预览）") {
-            ContentView(model: model)
-                .frame(minWidth: 520, minHeight: 320)
-                .onAppear { model.startIfNeeded() }
+            VStack(spacing: 0) {
+                ContentView(model: model)
+                Divider()
+                BoardView(model: model)
+            }
+            .frame(minWidth: 720, minHeight: 440)
+            .onAppear { model.startIfNeeded() }
         }
-        .defaultSize(width: 560, height: 360)
+        .defaultSize(width: 860, height: 540)
     }
 }
 
@@ -132,5 +136,27 @@ final class EngineViewModel: ObservableObject {
         } catch {
             lastError = error.localizedDescription
         }
+    }
+
+    // MARK: - 只读看板（第 2 步）
+
+    func getCards(hours: Int) async throws -> CardsResponse {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.getCards(hours: hours)
+    }
+
+    func getReviewStats(scopeHours: Int) async throws -> ReviewStats {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.getReviewStats(scopeHours: scopeHours)
+    }
+
+    func getDigestPreview(hours: Int) async throws -> DigestPreview {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.getDigestPreview(hours: hours)
+    }
+
+    func getGroups() async throws -> GroupsResponse {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.getGroups()
     }
 }
