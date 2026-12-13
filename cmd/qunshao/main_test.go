@@ -47,4 +47,7 @@ func TestInitTemplateLoads(t *testing.T) {
 	if cfg.Activity.DedupMinutes == nil || *cfg.Activity.DedupMinutes != 360 {
 		t.Fatalf("activity.dedup_minutes 模板默认应为 360：%+v", cfg.Activity.DedupMinutes)
 	}
+	if cfg.LinkCheckEnabled() {
+		t.Fatal("链接可达性检查模板应默认关闭")
+	}
 }

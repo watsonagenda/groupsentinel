@@ -43,6 +43,7 @@ type Result struct {
 type Options struct {
 	Searcher   Searcher
 	Judge      Judge
+	LinkChecker LinkChecker
 	MaxPerHour int
 	DailyCap   int
 	Timeout    time.Duration
@@ -60,6 +61,7 @@ type cacheEntry struct {
 type Service struct {
 	searcher   Searcher
 	judge      Judge
+	linkChecker LinkChecker
 	maxPerHour int
 	dailyCap   int
 	timeout    time.Duration
@@ -93,6 +95,7 @@ func New(o Options) *Service {
 	return &Service{
 		searcher:   o.Searcher,
 		judge:      o.Judge,
+		linkChecker: o.LinkChecker,
 		maxPerHour: o.MaxPerHour,
 		dailyCap:   o.DailyCap,
 		timeout:    o.Timeout,
@@ -118,6 +121,10 @@ func SearchQuery(text string) string {
 	return q
 }
 
+func firstURL(text string) string {
+	return strings.TrimRight(urlRe.FindString(text), ".,;，。！？)】》\"'")
+}
+
 func cacheKey(query string) string {
 	h := sha256.Sum256([]byte(query))
 	return hex.EncodeToString(h[:])
@@ -125,6 +132,22 @@ func cacheKey(query string) string {
 
 // Verify 核实一条即将转发的消息。任何内部失败都返回 Status=error/quota，由调用方 fail-open。
 func (s *Service) Verify(ctx context.Context, msg model.Message, _ llm.Verdict) Result {
+	var linkNote string
+	if s.linkChecker != nil {
+		if raw := firstURL(msg.Text); raw != "" {
+			vctx, cancel := context.WithTimeout(ctx, s.timeout)
+			link := s.linkChecker.Check(vctx, raw)
+			cancel()
+			switch link.Status {
+			case "suspect":
+				res := Result{Status: "suspect", Note: link.Note, Sources: []string{raw}}
+				return res
+			case "ok":
+				linkNote = link.Note
+			}
+		}
+	}
+
 	query := SearchQuery(msg.Text)
 	if query == "" {
 		return Result{Status: "error", Note: "消息为空，未能核实"}
@@ -157,14 +180,17 @@ func (s *Service) Verify(ctx context.Context, msg model.Message, _ llm.Verdict) 
 		return Result{Status: "error", Note: "核实模型失败，本条未核实"}
 	}
 
-	note := strings.TrimSpace(verification.Note)
-	if p := strings.TrimSpace(verification.PriceNote); p != "" {
-		if note != "" {
-			note += "；" + p
-		} else {
-			note = p
-		}
+	notes := make([]string, 0, 3)
+	if linkNote != "" {
+		notes = append(notes, linkNote)
 	}
+	if note := strings.TrimSpace(verification.Note); note != "" {
+		notes = append(notes, note)
+	}
+	if p := strings.TrimSpace(verification.PriceNote); p != "" {
+		notes = append(notes, p)
+	}
+	note := strings.Join(notes, "；")
 	res := Result{Status: "ok", Note: note}
 	if !verification.Genuine {
 		res.Status = "suspect"
