@@ -133,7 +133,7 @@ func TestResolveConfigPathFromFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	chdir(t, dir)
-	got, err := resolveConfigPath(cfg)
+	got, err := ResolveConfigPath(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestResolveConfigPathFallsBackToDeployDirFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	chdir(t, dir)
-	got, err := resolveConfigPath("")
+	got, err := ResolveConfigPath("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestResolveConfigPathFallsBackToDeployDirFile(t *testing.T) {
 func TestResolveConfigPathCreatesHomeTemplateWhenMissing(t *testing.T) {
 	dir := t.TempDir()
 	chdir(t, dir)
-	got, err := resolveConfigPath("")
+	got, err := ResolveConfigPath("")
 	if err != nil {
 		t.Fatal(err)
 	}
