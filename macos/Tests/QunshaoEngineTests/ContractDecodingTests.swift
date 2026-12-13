@@ -6,12 +6,14 @@ import XCTest
 /// 若夹具缺失，测试直接失败——不允许「没夹具也绿」。
 final class ContractDecodingTests: XCTestCase {
     private func fixtureURL(_ name: String) throws -> URL {
+        // SwiftPM 把测试资源放在 build 目录；同时兼容直接读源码树里的 Fixtures。
+        let sourceDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let buildDir = URL(fileURLWithPath: CommandLine.arguments[0])
+            .deletingLastPathComponent()
         let candidates = [
-            Bundle.module.resourceURL?.appendingPathComponent("Fixtures/\(name)"),
-            URL(fileURLWithPath: #filePath)
-                .deletingLastPathComponent()
-                .appendingPathComponent("Fixtures/\(name)"),
-        ].compactMap { $0 }
+            sourceDir.appendingPathComponent("Fixtures/\(name)"),
+            buildDir.appendingPathComponent("Qunshao_QunshaoEngineTests.bundle/Contents/Resources/Fixtures/\(name)"),
+        ]
         for url in candidates where FileManager.default.fileExists(atPath: url.path) {
             return url
         }

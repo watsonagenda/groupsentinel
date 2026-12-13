@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,6 +101,12 @@ func contractFixtures(t *testing.T) map[string][]byte {
 		if err := json.Unmarshal(out, &v); err != nil {
 			t.Fatalf("%s: 响应不是合法 JSON：%v", target, err)
 		}
+		// 夹具要可重复：临时目录路径每次不同，统一替换成固定占位。
+		var generic any = v
+		normalizePaths(&generic, dir)
+		if b, err := json.Marshal(generic); err == nil {
+			out = b
+		}
 		fixtures[key] = out
 	}
 
@@ -154,4 +161,23 @@ func jsonEqual(a, b []byte) bool {
 	ax, _ := json.Marshal(x)
 	by, _ := json.Marshal(y)
 	return bytes.Equal(ax, by)
+}
+
+// normalizePaths 把响应里出现的临时目录替换成固定占位，保证夹具跨机器可复现。
+func normalizePaths(value *any, dir string) {
+	switch v := (*value).(type) {
+	case map[string]any:
+		for k, child := range v {
+			if text, ok := child.(string); ok && strings.Contains(text, dir) {
+				v[k] = strings.ReplaceAll(text, dir, "/qunshao-test")
+				continue
+			}
+			normalizePaths(&child, dir)
+			v[k] = child
+		}
+	case []any:
+		for i := range v {
+			normalizePaths(&v[i], dir)
+		}
+	}
 }

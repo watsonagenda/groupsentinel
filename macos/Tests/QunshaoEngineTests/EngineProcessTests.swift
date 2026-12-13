@@ -76,13 +76,13 @@ final class EngineProcessTests: XCTestCase {
         """)
         let process = EngineProcess(binaryURL: script, workingDirectory: tempDir)
         let exited = expectation(description: "exit")
-        var exitCode: Int32 = 0
+        let box = ExitCodeBox()
         try process.start(onHandshake: { _ in }, onExit: { code in
-            exitCode = code
+            box.value = code
             exited.fulfill()
         })
         wait(for: [exited], timeout: 5)
-        XCTAssertEqual(exitCode, 7, "崩溃退出码应原样上报给 UI")
+        XCTAssertEqual(box.value, 7, "崩溃退出码应原样上报给 UI")
     }
 
     func testStdoutIsDrainedSoEngineDoesNotBlock() throws {
@@ -102,5 +102,15 @@ final class EngineProcessTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertTrue(process.isRunning, "引擎写满 stdout 后不应卡死或退出")
         _ = process.stop(gracePeriod: 5)
+    }
+}
+
+/// 用锁包一层，避免在并发闭包里直接改捕获变量（Swift 6 会报警）。
+final class ExitCodeBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Int32 = 0
+    var value: Int32 {
+        get { lock.lock(); defer { lock.unlock() }; return stored }
+        set { lock.lock(); stored = newValue; lock.unlock() }
     }
 }
