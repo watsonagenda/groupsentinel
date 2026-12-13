@@ -114,14 +114,22 @@ public final class EngineProcess: EngineManaging, @unchecked Sendable {
     public func stop(gracePeriod: TimeInterval = EngineProcess.defaultGracePeriod) -> Bool {
         guard process.isRunning else { return true }
         stopped = true
+        let pid = process.processIdentifier
         // SIGTERM：让引擎走完整收尾（停监督器、停伴生进程）。
-        process.terminate()
+        // 先给进程组发，再补一发给引擎本身：引擎若自己 fork 了伴生进程，
+        // 只打主 PID 会留下它们的子进程。
+        if kill(-pid, SIGTERM) != 0 {
+            process.terminate()
+        } else {
+            kill(pid, SIGTERM)
+        }
         let deadline = Date().addingTimeInterval(gracePeriod)
         while process.isRunning && Date() < deadline {
             Thread.sleep(forTimeInterval: 0.1)
         }
         if process.isRunning {
-            kill(process.processIdentifier, SIGKILL)
+            kill(-pid, SIGKILL)
+            kill(pid, SIGKILL)
             return false
         }
         return true
