@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/watsonagenda/groupsentinel/internal/app"
 	"github.com/watsonagenda/groupsentinel/internal/config"
 )
 
@@ -13,7 +14,7 @@ import (
 // 用户拿到的第一份配置就是可加载的，剩下的只是替换占位符。
 func TestInitTemplateLoads(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte(template), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(app.InitTemplate), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := config.Load(path)
@@ -29,13 +30,13 @@ func TestInitTemplateLoads(t *testing.T) {
 	if cfg.LLM.Provider != "off" {
 		t.Fatalf("模板默认应为 off，避免用户没填 key 就调模型：%q", cfg.LLM.Provider)
 	}
-	if !strings.Contains(template, "REPLACE_WITH_SINK_GROUP") {
+	if !strings.Contains(app.InitTemplate, "REPLACE_WITH_SINK_GROUP") {
 		t.Fatal("模板应提示替换目标群")
 	}
-	if !strings.Contains(template, "REPLACE_WITH_ACCESS_TOKEN") {
+	if !strings.Contains(app.InitTemplate, "REPLACE_WITH_ACCESS_TOKEN") {
 		t.Fatal("模板应带随机 token 占位（init 时替换）")
 	}
-	if !strings.Contains(template, "webui:") || !strings.Contains(template, "train:") {
+	if !strings.Contains(app.InitTemplate, "webui:") || !strings.Contains(app.InitTemplate, "train:") {
 		t.Fatal("模板应包含 webui / train 配置节")
 	}
 	if cfg.Source.AccessToken != "REPLACE_WITH_ACCESS_TOKEN" {

@@ -3,6 +3,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -36,18 +37,107 @@ import (
 )
 
 // version 是管理面板展示的版本号；发版时随 tag 更新。
-const version = "0.5.0"
+const version = "0.6.0"
+
+// HandshakeAPI 是握手行的协议版本；字段增格时升版，别改含义。
+const HandshakeAPI = 1
+
+// panelHandshake 是引擎向宿主壳宣告「面板已就绪」的一行 JSON。
+// 铁律：令牌只给文件路径，绝不内联令牌本体——令牌不进日志、URL 或进程参数。
+type panelHandshake struct {
+	PID        int    `json:"pid"`
+	PanelURL   string `json:"panel_url"`
+	TokenPath  string `json:"token_path"`
+	ConfigPath string `json:"config_path"`
+	Version    string `json:"version"`
+	API        int    `json:"api"`
+}
+
+// emitHandshake 向 stdout 打印单行握手 JSON，供宿主壳解析。
+// 只在宿主模式（runOpts.managed）下调用；普通命令行启动保持原有输出不变。
+func emitHandshake(u string, tokenPath string, cfgPath string) error {
+	h := panelHandshake{
+		PID:        os.Getpid(),
+		PanelURL:   u,
+		TokenPath:  tokenPath,
+		ConfigPath: cfgPath,
+		Version:    Version(),
+		API:        HandshakeAPI,
+	}
+	b, err := json.Marshal(h)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(os.Stdout, string(b))
+	return err
+}
+
+// parentPidAlive 报告 pid 是否是一个活着的进程。pid<=0 一律视为不成立。
+func parentPidAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// parentPidFromEnv 读取宿主壳传入的父进程 pid（Swift 用 Process 拉起引擎时设置）。
+// 未设置或非法都返回 0，表示「不处于被托管模式」。
+func parentPidFromEnv() int {
+	raw := strings.TrimSpace(os.Getenv("QUNSHAO_PARENT_PID"))
+	if raw == "" {
+		return 0
+	}
+	pid, err := strconv.Atoi(raw)
+	if err != nil || pid <= 0 {
+		return 0
+	}
+	return pid
+}
+
+// watchParent 周期性检查父进程是否还活着；父进程消失（例如壳被强杀、
+// pid 被系统复用为 1）时返回，让调用方走完整收尾。parentPid<=0 时立即返回。
+func watchParent(ctx context.Context, parentPid int, interval time.Duration, logf func(string, ...any)) {
+	if parentPid <= 0 || interval <= 0 {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if parentPidAlive(parentPid) {
+					continue
+				}
+				logf("父进程（%d）已退出，引擎随之收尾退出（防止残留孤儿进程）", parentPid)
+				return
+			}
+		}
+	}()
+}
 
 // Version 返回当前版本号（面板、日志共用）。
 func Version() string { return version }
 
 // runOpts 是各种启动方式的差异开关。
 type runOpts struct {
-	forceWebUI bool          // 容忍未配置项，强制打开管理面板
-	appMode    bool          // 「一个软件」模式：代管伴随进程，开关即整条链路
-	gui        bool          // 桌面窗口模式（不自动开浏览器，由窗口承载面板）
+	forceWebUI bool             // 容忍未配置项，强制打开管理面板
+	appMode    bool             // 「一个软件」模式：代管伴随进程，开关即整条链路
+	gui        bool             // 桌面窗口模式（不自动开浏览器，由窗口承载面板）
 	onPanel    func(url string) // 面板就绪时回调（GUI 用来拿带令牌的地址）
+
+	// managed 表示「宿主壳拉起」模式（Swift 壳用 Process 启动引擎）：
+	//   - 不自动打开浏览器（宿主自己渲染界面，弹 Safari 会干扰用户）
+	//   - 面板就绪后向 stdout 打印一行握手 JSON；宿主据此连接
+	//   - 监听 QUNSHAO_PARENT_PID：父进程消失就随它一起收尾，避免孤儿进程
+	managed    bool             // 宿主壳拉起模式：不弹浏览器、打印握手 JSON、父进程退出即收尾
 }
+
+// ParentWatchInterval 是父进程存活性检查间隔。壳被强杀时最迟这么久就能发现。
+const ParentWatchInterval = 2 * time.Second
 
 // Run 启动常驻服务，阻塞到收到中断信号。
 func Run(cfgPath string) error { return runCtx(context.Background(), cfgPath, runOpts{}) }
@@ -56,6 +146,16 @@ func Run(cfgPath string) error { return runCtx(context.Background(), cfgPath, ru
 // 首次配置可以缺失项容忍，登录后在面板里补齐。
 func RunWebUI(cfgPath string) error {
 	return runCtx(context.Background(), cfgPath, runOpts{forceWebUI: true})
+}
+
+// RunManaged 由宿主壳（macOS Swift 版）调用：不弹浏览器、打印握手 JSON、
+// 并在父进程消失时随之收尾退出。
+func RunManaged(cfgPath string) error {
+	return runCtx(context.Background(), cfgPath, runOpts{
+		forceWebUI: true,
+		appMode:    true,
+		managed:    true,
+	})
 }
 
 // RunApp 启动「一个软件」模式：群哨 + 伴随进程（协议端、模型代理）一起受管。
@@ -374,16 +474,24 @@ func runCtx(base context.Context, cfgPath string, opt runOpts) error {
 			log.Printf("管理面板：%s（登录令牌在 %s）", panel.URL(), webui.TokenPath(st.Dir()))
 			if forceWebUI {
 				if tok, terr := webui.LoadOrCreateToken(st.Dir()); terr == nil {
-					u := panel.URL() + "#token=" + url.QueryEscape(tok)
-					fmt.Println("管理面板：" + u)
-					if opt.onPanel != nil {
-						// 桌面窗口模式：把带令牌的地址交给窗口，不额外开浏览器。
-						opt.onPanel(u)
-					} else if !opt.gui && (!opt.appMode || cfg.OpenBrowserEnabled()) {
-						go func() {
-							time.Sleep(400 * time.Millisecond)
-							openBrowser(u)
-						}()
+					if opt.managed {
+						// 宿主模式：不弹浏览器、不把令牌拼进 URL；
+						// 只打印单行握手 JSON，令牌由宿主自行读文件。
+						if herr := emitHandshake(panel.URL(), webui.TokenPath(st.Dir()), cfgPath); herr != nil {
+							log.Printf("握手行输出失败（宿主将拿不到面板信息）：%v", herr)
+						}
+					} else {
+						u := panel.URL() + "#token=" + url.QueryEscape(tok)
+						fmt.Println("管理面板：" + u)
+						if opt.onPanel != nil {
+							// 桌面窗口模式：把带令牌的地址交给窗口，不额外开浏览器。
+							opt.onPanel(u)
+						} else if !opt.gui && (!opt.appMode || cfg.OpenBrowserEnabled()) {
+							go func() {
+								time.Sleep(400 * time.Millisecond)
+								openBrowser(u)
+							}()
+						}
 					}
 				}
 			}
@@ -400,6 +508,14 @@ func runCtx(base context.Context, cfgPath string, opt runOpts) error {
 
 	ctx, stop := signal.NotifyContext(base, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// 宿主壳被强杀/崩溃时引擎会变孤儿：父进程消失就随它一起走完整收尾。
+	// （CleanupStale 只在下一次启动兜底，保不住本次的「零残留」。）
+	if opt.managed {
+		if ppid := parentPidFromEnv(); ppid > 0 {
+			watchParent(ctx, ppid, ParentWatchInterval, log.Printf)
+		}
+	}
 
 	go func() {
 		if err := server.ListenAndServe(cfg.Source.Host, cfg.Source.Port); err != nil {
@@ -674,4 +790,109 @@ func expandHome(p, baseDir string) string {
 		return p
 	}
 	return filepath.Join(baseDir, p)
+}
+// ---------- 配置路径解析（单一事实来源） ----------
+
+// ResolveConfigPath 为「宿主拉起引擎」与「双击启动」解析配置绝对路径。
+// 查找顺序：显式路径 → QUNSHAO_DIR → 可执行文件旁的 deploy_dir.txt →
+// bundle Resources 的 deploy_dir.txt → 可执行文件目录 → ~/qunshao。
+// 找到后把工作目录切到配置所在目录（storage.path 等相对路径与命令行一致）；
+// 全都找不到则当全新用户，在 ~/qunshao 生成一份模板。
+//
+// 壳（Swift）只消费本函数的输出，不自行实现目录查找链——否则
+// deploy_dir.txt / QUNSHAO_DIR 的语义会出现第二份真相。
+func ResolveConfigPath(given string) (string, error) {
+	return resolveConfigPathFromExeDir(given, "")
+}
+
+// resolveConfigPathFromExeDir 与 ResolveConfigPath 相同，但允许注入 exeDir，
+// 使「deploy_dir.txt 摆在哪」成为可测的逻辑而非环境事实。
+// exeDir 为空表示按真实可执行文件路径推导（即保留旧行为）。
+func resolveConfigPathFromExeDir(given, exeDir string) (string, error) {
+	if fi, err := os.Stat(given); err == nil && !fi.IsDir() {
+		return chdirToConfig(given)
+	}
+	var dirs []string
+	if d := strings.TrimSpace(os.Getenv("QUNSHAO_DIR")); d != "" {
+		dirs = append(dirs, d)
+	}
+	if exeDir == "" {
+		if exe, err := os.Executable(); err == nil {
+			if r, err := filepath.EvalSymlinks(exe); err == nil {
+				exe = r
+			}
+			exeDir = filepath.Dir(exe)
+		}
+	}
+	if exeDir != "" {
+		dirs = append(dirs,
+			readDirFile(filepath.Join(exeDir, "deploy_dir.txt")),
+			readDirFile(filepath.Join(exeDir, "..", "Resources", "deploy_dir.txt")),
+			exeDir,
+		)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, "qunshao"))
+	}
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		d = expandHomeDir(d)
+		if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
+			continue
+		}
+		p := filepath.Join(d, "config.yaml")
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return chdirToConfig(p)
+		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	base := filepath.Join(home, "qunshao")
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		return "", err
+	}
+	p := filepath.Join(base, "config.yaml")
+	if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+		if err := os.WriteFile(p, []byte(InitTemplate), 0o644); err != nil {
+			return "", err
+		}
+		log.Printf("[app] 首次启动：已在 %s 生成配置模板", p)
+	}
+	return chdirToConfig(p)
+}
+
+func chdirToConfig(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	if err := os.Chdir(filepath.Dir(abs)); err != nil {
+		return "", err
+	}
+	return abs, nil
+}
+
+// readDirFile 读一行小文件（deploy_dir.txt）；不存在或不可读返回空串。
+func readDirFile(p string) string {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func expandHomeDir(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			if p == "~" {
+				return home
+			}
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
 }
