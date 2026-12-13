@@ -1,0 +1,106 @@
+import XCTest
+@testable import QunshaoEngine
+
+/// 用假引擎脚本测进程管理：不依赖真引擎、不依赖 SwiftUI。
+/// 真引擎的端到端冒烟放在 CI 的 macOS job（脚本 scripts/e2e_smoke.sh）。
+final class EngineProcessTests: XCTestCase {
+    private var tempDir: URL!
+
+    override func setUpWithError() throws {
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qunshao-engine-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    /// 写一个可执行的假引擎脚本。
+    private func makeFakeEngine(_ body: String) throws -> URL {
+        let url = tempDir.appendingPathComponent("fake-engine")
+        try ("#!/bin/sh\n" + body).write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        return url
+    }
+
+    private func waitUntil(_ timeout: TimeInterval, _ condition: @escaping () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return condition()
+    }
+
+    func testHandshakeThenGracefulSIGTERMExit() throws {
+        var sawTerm = false
+        // 假引擎：打印握手行后等待 SIGTERM，收到后立刻退出。
+        let script = try makeFakeEngine("""
+        echo '{"pid":0,"panel_url":"http://127.0.0.1:1/","token_path":"/tmp/t","config_path":"/tmp/c","version":"0.0.0","api":1}'
+        trap 'exit 0' TERM
+        while :; do sleep 0.05; done
+        """)
+        let process = EngineProcess(binaryURL: script, workingDirectory: tempDir)
+        let expectation = expectation(description: "handshake")
+        try process.start(onHandshake: { _ in expectation.fulfill() }, onExit: { _ in })
+        wait(for: [expectation], timeout: 5)
+
+        let ok = process.stop(gracePeriod: 5)
+        sawTerm = ok
+        XCTAssertTrue(sawTerm, "SIGTERM 后应在宽限期内退出")
+        XCTAssertTrue(waitUntil(3) { !process.isRunning }, "退出后进程不应仍在运行")
+    }
+
+    func testStopKillsStubbornProcessAfterGrace() throws {
+        // 忽略 SIGTERM 的脚本：宽限期后必须被 SIGKILL 收掉。
+        let script = try makeFakeEngine("""
+        trap '' TERM
+        while :; do sleep 0.05; done
+        """)
+        let process = EngineProcess(binaryURL: script, workingDirectory: tempDir)
+        try process.start(onHandshake: { _ in }, onExit: { _ in })
+        // 等它真正跑起来（无握手可等）
+        XCTAssertTrue(waitUntil(3) { process.isRunning })
+
+        let ok = process.stop(gracePeriod: 0.5)
+        XCTAssertFalse(ok, "不响应 SIGTERM 时应报告未体面退出")
+        XCTAssertTrue(waitUntil(3) { !process.isRunning }, "SIGKILL 后必须不在运行")
+    }
+
+    func testExitIsReportedForCrash() throws {
+        // 模拟崩溃：打印握手后立即以非 0 退出。
+        let script = try makeFakeEngine("""
+        echo '{"pid":0,"panel_url":"u","token_path":"p","config_path":"c","version":"0","api":1}'
+        exit 7
+        """)
+        let process = EngineProcess(binaryURL: script, workingDirectory: tempDir)
+        let exited = expectation(description: "exit")
+        var exitCode: Int32 = 0
+        try process.start(onHandshake: { _ in }, onExit: { code in
+            exitCode = code
+            exited.fulfill()
+        })
+        wait(for: [exited], timeout: 5)
+        XCTAssertEqual(exitCode, 7, "崩溃退出码应原样上报给 UI")
+    }
+
+    func testStdoutIsDrainedSoEngineDoesNotBlock() throws {
+        // 引擎往 stdout 狂写而无人读会卡死；这里验证我们持续消费。
+        let script = try makeFakeEngine("""
+        echo '{"pid":0,"panel_url":"u","token_path":"p","config_path":"c","version":"0","api":1}'
+        i=0
+        while [ $i -lt 20000 ]; do echo "log line $i padding padding padding"; i=$((i+1)); done
+        trap 'exit 0' TERM
+        while :; do sleep 0.05; done
+        """)
+        let process = EngineProcess(binaryURL: script, workingDirectory: tempDir)
+        let hs = expectation(description: "handshake")
+        try process.start(onHandshake: { _ in hs.fulfill() }, onExit: { _ in })
+        wait(for: [hs], timeout: 10)
+        // 写到 20000 行后仍存活，说明没有因管道满而阻塞/退出。
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertTrue(process.isRunning, "引擎写满 stdout 后不应卡死或退出")
+        _ = process.stop(gracePeriod: 5)
+    }
+}

@@ -56,3 +56,51 @@ jobs:
           name: qunshao-macos-gui-ci
           path: dist/qunshao-macos-arm64.zip
           retention-days: 7
+
+  swift-app:
+    # 第 1 步：Swift 原生壳骨架 + 进程管理（预览产物，不进 release）。
+    # 三道门：Go 契约夹具 → Swift 单测/构建 → 真引擎零残留冒烟。
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+      - name: go-tidy
+        run: go mod tidy
+      - name: contract-fixtures
+        run: |
+          UPDATE_CONTRACT=1 go test ./internal/webui -run TestContractFixtures -count=1
+          test -s internal/webui/testdata/contract/status.json
+          # 同一批 golden JSON 交给 Swift 解码测试（单一事实来源）
+          mkdir -p macos/Tests/QunshaoEngineTests/Fixtures
+          cp internal/webui/testdata/contract/*.json macos/Tests/QunshaoEngineTests/Fixtures/
+          ls -la macos/Tests/QunshaoEngineTests/Fixtures
+      - name: swift-test
+        working-directory: macos
+        run: swift test
+      - name: swift-build
+        working-directory: macos
+        run: swift build -c release
+      - name: build-engine
+        env:
+          CGO_ENABLED: "0"
+          GOOS: darwin
+          GOARCH: arm64
+        run: go build -trimpath -ldflags="-s -w" -o macos/.build/qunshao-engine ./cmd/qunshao
+      - name: package-app
+        env:
+          VERSION: "0.0.0"
+        run: |
+          chmod +x macos/scripts/package_app.sh
+          macos/scripts/package_app.sh
+          ls -la macos/dist
+      - name: zero-residue-smoke
+        run: |
+          chmod +x macos/scripts/e2e_smoke.sh
+          macos/scripts/e2e_smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qunshao-swift-preview
+          path: macos/dist/*.zip
+          retention-days: 7

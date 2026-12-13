@@ -1,0 +1,134 @@
+import AppKit
+import SwiftUI
+import QunshaoEngine
+
+// 第 1 步：Swift 骨架 + 进程管理。
+// 只显示引擎在线/版本；关窗、⌘Q、Dock 右键退出共用一份 SIGTERM→同步等待。
+
+@main
+struct QunshaoApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @StateObject private var model = EngineViewModel()
+
+    var body: some Scene {
+        WindowGroup("群哨（预览）") {
+            ContentView(model: model)
+                .frame(minWidth: 520, minHeight: 320)
+                .onAppear { model.startIfNeeded() }
+        }
+        .defaultSize(width: 560, height: 360)
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // ⌘Q / Dock「退出」/ 最后一个窗口关闭都会合流到这里。
+        EngineRuntime.shared.shutdownBlocking()
+        return .terminateNow
+    }
+}
+
+/// 全局单例只持有「停止」这一个副作用，保证三条退出路径共用同一份实现。
+final class EngineRuntime {
+    static let shared = EngineRuntime()
+    private var process: EngineProcess?
+    private let lock = NSLock()
+
+    func register(_ process: EngineProcess) {
+        lock.lock(); self.process = process; lock.unlock()
+    }
+
+    /// 同步等待引擎收尾：SIGTERM → 最多 10 秒 → SIGKILL。返回是否体面退出。
+    @discardableResult
+    func shutdownBlocking() -> Bool {
+        lock.lock()
+        let p = process
+        process = nil
+        lock.unlock()
+        guard let p else { return true }
+        return p.stop(gracePeriod: EngineProcess.defaultGracePeriod)
+    }
+}
+
+@MainActor
+final class EngineViewModel: ObservableObject {
+    @Published private(set) var state: EngineState = .idle
+    @Published private(set) var lastError: String?
+    @Published private(set) var engineVersion: String = ""
+    @Published private(set) var connected: Bool = false
+    @Published private(set) var pending: Int = 0
+    @Published private(set) var dryRun: Bool = true
+    private var client: EngineClient?
+    private var started = false
+
+    func startIfNeeded() {
+        guard !started else { return }
+        started = true
+        start()
+    }
+
+    func restart() {
+        _ = EngineRuntime.shared.shutdownBlocking()
+        started = false
+        startIfNeeded()
+    }
+
+    private func start() {
+        state = .starting
+        lastError = nil
+        guard let binary = EngineDiscovery.locate() else {
+            state = .failed("找不到 qunshao-engine（应随 .app 打包在 Contents/Resources）")
+            return
+        }
+        // 开发期由启动脚本注入配置目录；打包后与引擎同目录的配置。
+        let cwd = ProcessInfo.processInfo.environment["QUNSHAO_CONFIG_DIR"]
+            .map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("qunshao")
+        try? FileManager.default.createDirectory(at: cwd, withIntermediateDirectories: true)
+
+        let process = EngineProcess(
+            binaryURL: binary,
+            workingDirectory: cwd,
+            stderrLogURL: cwd.appendingPathComponent("app-console.log")
+        )
+        EngineRuntime.shared.register(process)
+        do {
+            try process.start(onHandshake: { [weak self] handshake in
+                Task { @MainActor in
+                    guard let self else { return }
+                    guard handshake.isSupported else {
+                        self.state = .failed("引擎握手版本不兼容（\(handshake.api)）")
+                        return
+                    }
+                    self.client = try? EngineClient(handshake: handshake)
+                    self.state = .running(handshake)
+                    Task { await self.refreshStatus() }
+                }
+            }, onExit: { [weak self] code in
+                Task { @MainActor in
+                    guard let self, case .running = self.state else { return }
+                    self.state = .exited(code: code)
+                }
+            })
+        } catch {
+            state = .failed("引擎启动失败：\(error.localizedDescription)")
+        }
+    }
+
+    func refreshStatus() async {
+        guard let client else { return }
+        do {
+            let status = try await client.getStatus()
+            engineVersion = status.version
+            connected = status.sourceConnected
+            pending = status.pending
+            dryRun = status.dryRun
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+}
