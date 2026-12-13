@@ -124,6 +124,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 	// 状态 / 配置 / 群 / 日报
 	mux.HandleFunc("GET /api/v1/status", s.api(s.handleStatus))
+	mux.HandleFunc("PUT /api/v1/profile", s.api(s.handleProfilePut))
+	mux.HandleFunc("DELETE /api/v1/profile", s.api(s.handleProfileDelete))
 	mux.HandleFunc("GET /api/v1/config", s.api(s.handleConfigGet))
 	mux.HandleFunc("POST /api/v1/config", s.api(s.handleConfigPost))
 	mux.HandleFunc("POST /api/v1/config/token-reset", s.api(s.handleTokenReset))
