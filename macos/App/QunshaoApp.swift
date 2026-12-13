@@ -104,7 +104,9 @@ final class EngineViewModel: ObservableObject {
                         self.state = .failed("引擎握手版本不兼容（\(handshake.api)）")
                         return
                     }
-                    self.client = try? EngineClient(handshake: handshake)
+                    self.client = try? EngineClient.from(handshake: handshake)
+                self.state = .running(handshake)
+                Task { await self.refreshStatus() }
                     self.state = .running(handshake)
                     Task { await self.refreshStatus() }
                 }

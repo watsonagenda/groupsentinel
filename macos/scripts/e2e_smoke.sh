@@ -25,7 +25,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-cat > "$WORK/config.yaml" <<YAML
+cat > "$WORK/config.yaml" <<'YAML'
 account:
   master_qq: ""
   bot_qq: ""
@@ -113,12 +113,22 @@ done
 LINE="$(head -n1 "$HANDSHAKE")"
 PANEL_URL=$(printf '%s' "$LINE" | sed -n 's/.*"panel_url":"\([^"]*\)".*/\1/p')
 TOKEN_PATH=$(printf '%s' "$LINE" | sed -n 's/.*"token_path":"\([^"]*\)".*/\1/p')
-if [ -z "$PANEL_URL" ] || [ -n "$(printf '%s' "$LINE" | sed -n 's/.*"token":"[^"]*".*/LEAK/p')" ]; then
-	echo "握手字段异常（缺 panel_url 或泄漏 token）：$LINE" >&2
+CONFIG_PATH=$(printf '%s' "$LINE" | sed -n 's/.*"config_path":"\([^"]*\)".*/\1/p')
+if [ -z "$PANEL_URL" ] || [ -z "$TOKEN_PATH" ] || [ -z "$CONFIG_PATH" ]; then
+	echo "握手字段不完整：$LINE" >&2
 	exit 1
 fi
-if [ -z "$TOKEN_PATH" ] || [ ! -f "$TOKEN_PATH" ]; then
-	echo "握手 token_path 无效：$LINE" >&2
+if printf '%s' "$LINE" | grep -q '"token":'; then
+	echo "握手泄漏了令牌本体：$LINE" >&2
+	exit 1
+fi
+# token_path 相对时以配置目录为基准（storage.path 常写成 data）
+case "$TOKEN_PATH" in
+	/*) ;;
+	*) TOKEN_PATH="$(dirname "$CONFIG_PATH")/$TOKEN_PATH" ;;
+esac
+if [ ! -f "$TOKEN_PATH" ]; then
+	echo "令牌文件不存在：$TOKEN_PATH" >&2
 	exit 1
 fi
 echo "握手：$LINE"

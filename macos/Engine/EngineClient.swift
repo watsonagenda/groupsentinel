@@ -28,8 +28,8 @@ public final class EngineClient: @unchecked Sendable {
     public static let defaultTimeout: TimeInterval = 60
     public static let assistantDraftTimeout: TimeInterval = 130 // 服务端最长 2 分钟，留余量
 
-    private let baseURL: URL
-    private let tokenPath: String
+    fileprivate(set) var baseURL: URL
+    fileprivate let tokenPath: String
     private let session: URLSession
     private var cachedToken: String?
     private let lock = NSLock()
@@ -40,9 +40,26 @@ public final class EngineClient: @unchecked Sendable {
         self.session = session
     }
 
-    public convenience init(handshake: Handshake, session: URLSession = .shared) throws {
+    /// 由握手构造客户端。token_path 常是相对路径（storage.path 写成 data），
+    /// 用握手里的 config_path 解析成绝对路径。
+    public static func from(handshake: Handshake, session: URLSession = .shared) throws -> EngineClient {
         guard let url = handshake.panelBaseURL else { throw EngineClientError.badResponse }
-        self.init(panelURL: url, tokenPath: handshake.tokenPath, session: session)
+        if handshake.tokenPath.hasPrefix("/") {
+            return EngineClient(panelURL: url, tokenPath: handshake.tokenPath, session: session)
+        }
+        let dir = URL(fileURLWithPath: handshake.configPath).deletingLastPathComponent()
+        let resolved = URL(fileURLWithPath: handshake.tokenPath, relativeTo: dir).standardizedFileURL
+        return EngineClient(panelURL: url, tokenPath: resolved.path, session: session)
+    }
+
+    /// token_path 常是相对路径（storage.path 写成 data）；以握手里的 config_path
+    /// 所在目录为基准解析，得到稳定的绝对路径。
+    public func resolveTokenPath(configPath: String) -> URL {
+        if tokenPath.hasPrefix("/") {
+            return URL(fileURLWithPath: tokenPath)
+        }
+        let dir = URL(fileURLWithPath: configPath).deletingLastPathComponent()
+        return URL(fileURLWithPath: tokenPath, relativeTo: dir).standardizedFileURL
     }
 
     // MARK: - 读取令牌
@@ -61,6 +78,7 @@ public final class EngineClient: @unchecked Sendable {
         cachedToken = token
         return token
     }
+
 
     /// 由外部显式要求刷新（例如收到 401 后）。
     public func invalidateToken() {
