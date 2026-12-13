@@ -79,6 +79,13 @@ jobs:
       - name: swift-test
         working-directory: macos
         run: swift test
+      - name: upload-contract-fixtures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qunshao-contract-fixtures
+          path: internal/webui/testdata/contract/*.json
+          retention-days: 7
       - name: swift-build
         working-directory: macos
         run: swift build -c release
