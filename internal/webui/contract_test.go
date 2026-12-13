@@ -78,7 +78,7 @@ func contractFixtures(t *testing.T) map[string][]byte {
 	}
 	pl := pipeline.New(cfg, st, engine, llm.Off{}, &sink.Sink{})
 	tm := train.NewManager(st, cfg.Train)
-	an := analyze.New(st, llm.Off{}, cfg)
+	an := analyze.New(st, nil, cfg) // 只取 Job() 状态，分析器不参与
 	s := &Server{o: Options{
 		CfgPath: filepath.Join(dir, "config.yaml"), Cfg: cfg,
 		Store: st, Pipeline: pl, Train: tm, Analyze: an, Version: "0.6.0",
