@@ -1,0 +1,31 @@
+{
+  "adjusted": 0,
+  "agree": 0,
+  "agree_rate": 0,
+  "comparable": 0,
+  "false_positive": [],
+  "false_positive_count": 0,
+  "lane_counts": {
+    "defer": 1,
+    "digest": 1,
+    "forward": 1,
+    "ignore": 0
+  },
+  "learnable": 0,
+  "matrix": {},
+  "min_confirmed": 0,
+  "missed": [],
+  "missed_count": 0,
+  "reviewed": 0,
+  "scope_hours": 24,
+  "suggested_counts": {
+    "defer": 1,
+    "digest": 1,
+    "forward": 1,
+    "ignore": 0,
+    "none": 0
+  },
+  "total": 3,
+  "uncertain_pending": 1,
+  "unreviewed": 3
+}

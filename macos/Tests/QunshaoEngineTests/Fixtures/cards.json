@@ -1,0 +1,66 @@
+{
+  "cards": [
+    {
+      "category": "其他",
+      "group_id": "group-1",
+      "group_name": "测试群",
+      "importance": 2,
+      "lane": "defer",
+      "reason": "模型拿不准",
+      "sender_id": "10001",
+      "sender_name": "小明",
+      "seq": 1,
+      "state": "suggested",
+      "suggested_importance": 2,
+      "suggested_lane": "defer",
+      "text": "这张图是不是真的？",
+      "ts": 1797182400,
+      "uncertain": true,
+      "verdict_by": "llm"
+    },
+    {
+      "activity_kind": "direct_claim",
+      "category": "活动",
+      "effort": "low",
+      "group_id": "group-1",
+      "group_name": "测试群",
+      "importance": 3,
+      "lane": "forward",
+      "reason": "直接领取",
+      "sender_id": "10002",
+      "sender_name": "小红",
+      "seq": 2,
+      "state": "suggested",
+      "suggested_importance": 3,
+      "suggested_lane": "forward",
+      "text": "点开就能领会员 https://example.com/a",
+      "ts": 1797182400,
+      "verdict_by": "llm"
+    },
+    {
+      "activity_kind": "checkin",
+      "category": "签到",
+      "effort": "low",
+      "group_id": "group-1",
+      "group_name": "测试群",
+      "importance": 2,
+      "lane": "digest",
+      "reason": "日常签到",
+      "sender_id": "10003",
+      "sender_name": "小刚",
+      "seq": 3,
+      "state": "suggested",
+      "suggested_importance": 2,
+      "suggested_lane": "digest",
+      "text": "今天签到一下",
+      "ts": 1797182400,
+      "verdict_by": "llm"
+    }
+  ],
+  "lane_counts": {
+    "defer": 1,
+    "digest": 1,
+    "forward": 1,
+    "ignore": 0
+  }
+}

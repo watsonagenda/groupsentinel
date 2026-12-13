@@ -1,0 +1,26 @@
+{
+  "allow_groups": [
+    "group-1"
+  ],
+  "daily_cap": 200,
+  "dry_run": true,
+  "llm": {
+    "base_url": "",
+    "has_key": false,
+    "interest_profile": "",
+    "model": "",
+    "provider": ""
+  },
+  "max_per_hour": 20,
+  "overrides_path": "/qunshao-test/config.overrides.yaml",
+  "sink_group": "target-group",
+  "train": {
+    "max_count": 0,
+    "min_confirmed": 0,
+    "target_count": 0,
+    "target_hours": 0
+  },
+  "webui_allow_remote": false,
+  "webui_host": "127.0.0.1",
+  "webui_port": 8092
+}

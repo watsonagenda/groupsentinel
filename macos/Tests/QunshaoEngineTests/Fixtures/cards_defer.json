@@ -1,0 +1,28 @@
+{
+  "cards": [
+    {
+      "category": "其他",
+      "group_id": "group-1",
+      "group_name": "测试群",
+      "importance": 2,
+      "lane": "defer",
+      "reason": "模型拿不准",
+      "sender_id": "10001",
+      "sender_name": "小明",
+      "seq": 1,
+      "state": "suggested",
+      "suggested_importance": 2,
+      "suggested_lane": "defer",
+      "text": "这张图是不是真的？",
+      "ts": 1797182400,
+      "uncertain": true,
+      "verdict_by": "llm"
+    }
+  ],
+  "lane_counts": {
+    "defer": 1,
+    "digest": 0,
+    "forward": 0,
+    "ignore": 0
+  }
+}
