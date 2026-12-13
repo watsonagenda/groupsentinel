@@ -57,6 +57,10 @@ struct ContentView: View {
                     Task { await model.refreshStatus() }
                 }
                 .disabled(!isRunning)
+                Button("规则或裁决已变化，刷新看板") {
+                    NotificationCenter.default.post(name: .qunshaoDataChanged, object: nil)
+                }
+                .disabled(!isRunning)
                 if !isRunning {
                     Button("重启引擎") { model.restart() }
                 }
@@ -98,4 +102,8 @@ struct ContentView: View {
         }
         .font(.callout)
     }
+}
+
+private extension Notification.Name {
+    static let qunshaoDataChanged = Notification.Name("QunshaoDataChanged")
 }

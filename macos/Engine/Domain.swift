@@ -50,3 +50,30 @@ public enum LaneText {
         }
     }
 }
+
+/// 规则类型中文名，与 page_rules.js 的 kindMap 一致。
+public enum RuleKindText {
+    public static func name(_ kind: String) -> String {
+        switch kind {
+        case "hint": return "提示"
+        case "drop": return "丢弃"
+        case "keep": return "关注"
+        default: return kind
+        }
+    }
+}
+
+/// 规则来源中文名，与 page_rules.js 的 sourceCN 一致。
+public enum RuleSourceText {
+    public static func name(_ source: String) -> String {
+        switch source {
+        case "config": return "配置文件"
+        case "command": return "群命令"
+        case "analysis": return "分析生成"
+        case "webui": return "手动创建"
+        case "assistant": return "助理整理"
+        case "legacy": return "旧版"
+        default: return source
+        }
+    }
+}

@@ -15,6 +15,14 @@ struct QunshaoApp: App {
             TabView {
                 BoardView(model: model)
                     .tabItem { Label("看板", systemImage: "rectangle.split.3x1") }
+                TrainingView(model: model)
+                    .tabItem { Label("训练", systemImage: "graduationcap") }
+                AnalysisView(model: model)
+                    .tabItem { Label("分析", systemImage: "wand.and.stars") }
+                RulesView(model: model)
+                    .tabItem { Label("机制", systemImage: "text.badge.checkmark") }
+                AssistantView(model: model)
+                    .tabItem { Label("助理", systemImage: "bubble.left.and.text.bubble.right") }
                 SettingsView(model: model)
                     .tabItem { Label("设置", systemImage: "gearshape") }
                 ContentView(model: model)
@@ -161,6 +169,11 @@ final class EngineViewModel: ObservableObject {
         return try await client.getCards(hours: hours)
     }
 
+    func getCards(sessionID: String) async throws -> CardsResponse {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.getCards(sessionID: sessionID)
+    }
+
     func getReviewStats(scopeHours: Int) async throws -> ReviewStats {
         guard let client else { throw EngineClientError.unauthorized }
         return try await client.getReviewStats(scopeHours: scopeHours)
@@ -209,5 +222,77 @@ final class EngineViewModel: ObservableObject {
     func postConfig(_ req: ConfigPutRequest) async throws -> ConfigSaveAck {
         guard let client else { throw EngineClientError.unauthorized }
         return try await client.postConfig(req)
+    }
+
+    // MARK: - 训练 / 分析 / 规则 / 助理（第 4 步）
+
+    func getTrain() async throws -> TrainStatus {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.getTrain()
+    }
+
+    func startTrain(targetCount: Int, targetHours: Int) async throws -> TrainStatus {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.startTrain(.init(targetCount: targetCount, targetHours: targetHours))
+    }
+
+    func stopTrain() async throws -> TrainStatus {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.stopTrain()
+    }
+
+    func abandonTrain() async throws -> TrainStatus {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.abandonTrain()
+    }
+
+    func getAnalysisStatus() async throws -> AnalysisStatus {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.getAnalysisStatus()
+    }
+
+    func startAnalysis(sessionID: String?) async throws -> AnalysisStartAck {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.startAnalysis(.init(sessionID: sessionID))
+    }
+
+    func getAnalysis(id: String) async throws -> AnalysisRecord {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.getAnalysis(id: id)
+    }
+
+    func acceptAnalysis(id: String, req: AnalysisAcceptRequest) async throws -> AnalysisAcceptAck {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.acceptAnalysis(id: id, req)
+    }
+
+    func getRules() async throws -> RulesResponse {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.getRules()
+    }
+
+    func createRule(_ req: RuleCreateRequest) async throws -> RuleMutationAck {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.createRule(req)
+    }
+
+    func updateRule(id: String, _ req: RuleUpdateRequest) async throws -> RuleMutationAck {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.updateRule(id: id, req)
+    }
+
+    func deleteRule(id: String) async throws -> RuleDeleteAck {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.deleteRule(id: id)
+    }
+
+    func replayRules(ruleIDs: [String], sampleLimit: Int? = nil) async throws -> RuleReplayResponse {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.replayRules(.init(ruleIDs: ruleIDs, sampleLimit: sampleLimit))
+    }
+
+    func assistantDraft(explanation: String, cardSeqs: [Int64] = []) async throws -> AssistantDraftResponse {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.assistantDraft(.init(explanation: explanation, cardSeqs: cardSeqs))
     }
 }

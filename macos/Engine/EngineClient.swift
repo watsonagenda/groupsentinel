@@ -95,9 +95,11 @@ public final class EngineClient: @unchecked Sendable {
         try await get("/api/v1/status")
     }
 
-    public func getCards(lane: Lane? = nil, hours: Int? = nil, limit: Int? = nil) async throws -> CardsResponse {
+    public func getCards(lane: Lane? = nil, sessionID: String? = nil,
+                         hours: Int? = nil, limit: Int? = nil) async throws -> CardsResponse {
         var q: [URLQueryItem] = []
         if let lane { q.append(.init(name: "lane", value: lane.rawValue)) }
+        if let sessionID { q.append(.init(name: "session_id", value: sessionID)) }
         if let hours { q.append(.init(name: "hours", value: String(hours))) }
         if let limit { q.append(.init(name: "limit", value: String(limit))) }
         return try await get("/api/v1/cards", query: q)
@@ -179,6 +181,101 @@ public final class EngineClient: @unchecked Sendable {
         let url = try urlFor(path: "/api/v1/config")
         let data = try await rawSend(url: url, method: "POST", body: body)
         return try decodeAck(data, as: ConfigSaveAck.self)
+    }
+
+    // MARK: - 训练 / 分析 / 规则 / 助理（第 4 步）
+
+    public func getTrain() async throws -> TrainStatus {
+        try await get("/api/v1/train")
+    }
+
+    public func startTrain(_ req: TrainStartRequest) async throws -> TrainStatus {
+        let body = try JSONEncoder().encode(req)
+        let data = try await rawSend(url: urlFor(path: "/api/v1/train/start"),
+                                     method: "POST", body: body)
+        return try decodeAck(data, as: TrainStatus.self)
+    }
+
+    public func stopTrain() async throws -> TrainStatus {
+        let data = try await rawSend(url: urlFor(path: "/api/v1/train/stop"),
+                                     method: "POST", body: nil)
+        return try decodeAck(data, as: TrainStatus.self)
+    }
+
+    public func abandonTrain() async throws -> TrainStatus {
+        let data = try await rawSend(url: urlFor(path: "/api/v1/train/abandon"),
+                                     method: "POST", body: nil)
+        return try decodeAck(data, as: TrainStatus.self)
+    }
+
+    public func getAnalysisStatus() async throws -> AnalysisStatus {
+        try await get("/api/v1/analysis")
+    }
+
+    public func startAnalysis(_ req: AnalysisStartRequest = AnalysisStartRequest()) async throws -> AnalysisStartAck {
+        let body = try JSONEncoder().encode(req)
+        let data = try await rawSend(url: urlFor(path: "/api/v1/analysis"),
+                                     method: "POST", body: body)
+        return try decodeAck(data, as: AnalysisStartAck.self)
+    }
+
+    public func getAnalysis(id: String) async throws -> AnalysisRecord {
+        try await get("/api/v1/analysis/\(urlEncoded(id))")
+    }
+
+    public func acceptAnalysis(id: String, _ req: AnalysisAcceptRequest) async throws -> AnalysisAcceptAck {
+        let body = try JSONEncoder().encode(req)
+        let data = try await rawSend(url: urlFor(path: "/api/v1/analysis/\(urlEncoded(id))/accept"),
+                                     method: "POST", body: body)
+        return try decodeAck(data, as: AnalysisAcceptAck.self)
+    }
+
+    public func getRules() async throws -> RulesResponse {
+        try await get("/api/v1/rules")
+    }
+
+    public func createRule(_ req: RuleCreateRequest) async throws -> RuleMutationAck {
+        let body = try JSONEncoder().encode(req)
+        let data = try await rawSend(url: urlFor(path: "/api/v1/rules"),
+                                     method: "POST", body: body)
+        return try decodeAck(data, as: RuleMutationAck.self)
+    }
+
+    public func updateRule(id: String, _ req: RuleUpdateRequest) async throws -> RuleMutationAck {
+        let body = try JSONEncoder().encode(req)
+        let data = try await rawSend(url: urlFor(path: "/api/v1/rules/\(urlEncoded(id))"),
+                                     method: "PUT", body: body)
+        return try decodeAck(data, as: RuleMutationAck.self)
+    }
+
+    public func deleteRule(id: String) async throws -> RuleDeleteAck {
+        let data = try await rawSend(url: urlFor(path: "/api/v1/rules/\(urlEncoded(id))"),
+                                     method: "DELETE", body: nil)
+        return try decodeAck(data, as: RuleDeleteAck.self)
+    }
+
+    public func replayRules(_ req: RuleReplayRequest) async throws -> RuleReplayResponse {
+        let body = try JSONEncoder().encode(req)
+        let data = try await rawSend(url: urlFor(path: "/api/v1/rules/replay"),
+                                     method: "POST", body: body)
+        return try decodeAck(data, as: RuleReplayResponse.self)
+    }
+
+    /// 助理调用模型可能需要近 2 分钟；这里单独使用服务端约定的长超时。
+    public func assistantDraft(_ req: AssistantDraftRequest) async throws -> AssistantDraftResponse {
+        let body = try JSONEncoder().encode(req)
+        let data = try await rawSend(url: urlFor(path: "/api/v1/assistant/draft"),
+                                     method: "POST", body: body,
+                                     timeout: Self.assistantDraftTimeout)
+        return try decodeAck(data, as: AssistantDraftResponse.self)
+    }
+
+    private func urlEncoded(_ value: String) -> String {
+        var components = URLComponents()
+        components.path = "/" + value
+        // RFC 3986 path 保留 /，只转义路径段里的其它保留字符。
+        return components.percentEncodedPath.dropFirst()
+            .replacingOccurrences(of: "%2F", with: "/", options: .caseInsensitive)
     }
 
     // MARK: - 底层实现
