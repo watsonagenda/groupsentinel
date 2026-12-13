@@ -802,6 +802,13 @@ func expandHome(p, baseDir string) string {
 // 壳（Swift）只消费本函数的输出，不自行实现目录查找链——否则
 // deploy_dir.txt / QUNSHAO_DIR 的语义会出现第二份真相。
 func ResolveConfigPath(given string) (string, error) {
+	return resolveConfigPathFromGivenAndExeDir(given, "")
+}
+
+// resolveConfigPathFromExeDir 与 ResolveConfigPath 相同，但允许注入 exeDir，
+// 使「deploy_dir.txt 摆在哪」成为可测的逻辑而非环境事实。
+// exeDir 为空表示按真实可执行文件路径推导（即保留旧行为）。
+func resolveConfigPathFromExeDir(given, exeDir string) (string, error) {
 	if fi, err := os.Stat(given); err == nil && !fi.IsDir() {
 		return chdirToConfig(given)
 	}
@@ -809,11 +816,15 @@ func ResolveConfigPath(given string) (string, error) {
 	if d := strings.TrimSpace(os.Getenv("QUNSHAO_DIR")); d != "" {
 		dirs = append(dirs, d)
 	}
-	if exe, err := os.Executable(); err == nil {
-		if r, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = r
+	if exeDir == "" {
+		if exe, err := os.Executable(); err == nil {
+			if r, err := filepath.EvalSymlinks(exe); err == nil {
+				exe = r
+			}
+			exeDir = filepath.Dir(exe)
 		}
-		exeDir := filepath.Dir(exe)
+	}
+	if exeDir != "" {
 		dirs = append(dirs,
 			readDirFile(filepath.Join(exeDir, "deploy_dir.txt")),
 			readDirFile(filepath.Join(exeDir, "..", "Resources", "deploy_dir.txt")),

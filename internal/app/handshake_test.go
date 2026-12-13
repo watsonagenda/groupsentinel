@@ -127,6 +127,7 @@ func TestShouldCleanupStale(t *testing.T) {
 // ---------- 配置路径单源 ----------
 
 func TestResolveConfigPathFromFlag(t *testing.T) {
+	t.Setenv("QUNSHAO_DIR", "")
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(cfg, []byte("storage:\n  path: data\n"), 0o644); err != nil {
@@ -143,22 +144,23 @@ func TestResolveConfigPathFromFlag(t *testing.T) {
 }
 
 func TestResolveConfigPathFallsBackToDeployDirFile(t *testing.T) {
-	// 壳只需要「引擎解析后的绝对路径」，不得自行实现目录查找链。
-	dir := t.TempDir()
-	other := filepath.Join(dir, "deploy")
-	if err := os.MkdirAll(other, 0o755); err != nil {
+	// deploy_dir.txt 摆「可执行文件旁边」——宿主壳的既有语义。
+	// 用注入 exeDir 的方式测这条链，不靠 cwd 或符号链接。
+	t.Setenv("QUNSHAO_DIR", "")
+	exeDir := t.TempDir()
+	deployDir := filepath.Join(exeDir, "deploy")
+	if err := os.MkdirAll(deployDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cfg := filepath.Join(other, "config.yaml")
+	cfg := filepath.Join(deployDir, "config.yaml")
 	if err := os.WriteFile(cfg, []byte("storage:\n  path: data\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	hint := filepath.Join(dir, "deploy_dir.txt")
-	if err := os.WriteFile(hint, []byte(other+"\n"), 0o644); err != nil {
+	hint := filepath.Join(exeDir, "deploy_dir.txt")
+	if err := os.WriteFile(hint, []byte(deployDir+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	chdir(t, dir)
-	got, err := ResolveConfigPath("")
+	got, err := resolveConfigPathFromExeDir("", exeDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,9 +170,11 @@ func TestResolveConfigPathFallsBackToDeployDirFile(t *testing.T) {
 }
 
 func TestResolveConfigPathCreatesHomeTemplateWhenMissing(t *testing.T) {
+	t.Setenv("QUNSHAO_DIR", "")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	dir := t.TempDir()
-	chdir(t, dir)
-	got, err := ResolveConfigPath("")
+	got, err := resolveConfigPathFromExeDir("", filepath.Join(dir, "nonexistent-exe-dir"))
 	if err != nil {
 		t.Fatal(err)
 	}
