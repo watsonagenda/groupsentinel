@@ -54,7 +54,7 @@ func main() {
 	_ = fs.Parse(os.Args[2:]) // 不解析的话 -c 永远不生效（v0.2 修复）
 	switch cmd {
 	case "init":
-		body := strings.ReplaceAll(app.InitTemplate(), "REPLACE_WITH_ACCESS_TOKEN", randomToken())
+		body := strings.ReplaceAll(app.InitTemplate, "REPLACE_WITH_ACCESS_TOKEN", randomToken())
 		if err := os.WriteFile(*cfgPath, []byte(body), 0o644); err != nil {
 			fatal(err)
 		}

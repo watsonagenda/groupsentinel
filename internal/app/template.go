@@ -1,6 +1,6 @@
 package app
 
-// InitTemplate 返回 qunshao init 使用的配置模板。
+// InitTemplate 是 qunshao init 生成的配置模板。
 // 放在这里（而不是 cmd/qunshao）是为了让「宿主拉起引擎」也能在
 // 首次启动时生成同一份模板——配置解析只有一份真相。
 

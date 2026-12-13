@@ -846,7 +846,7 @@ func ResolveConfigPath(given string) (string, error) {
 	}
 	p := filepath.Join(base, "config.yaml")
 	if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
-		if err := os.WriteFile(p, []byte(InitTemplate()), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(InitTemplate), 0o644); err != nil {
 			return "", err
 		}
 		log.Printf("[app] 首次启动：已在 %s 生成配置模板", p)
