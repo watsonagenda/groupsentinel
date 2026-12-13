@@ -7,10 +7,14 @@ public enum EngineClientError: Error, LocalizedError {
     case badResponse
     case transport(Error)
 
+    /// 服务端要求二次确认（400 + code）。消息是中文原文，UI 原样展示。
+    case needsConfirmation(ServerErrorCode, String)
+
     public var errorDescription: String? {
         switch self {
         case .unauthorized: return "未登录或会话已过期（令牌可能已变化）"
         case .forbidden(let msg): return "请求被拒绝：\(msg)"
+        case .needsConfirmation(_, let msg): return msg
         case .httpStatus(let code, let msg): return code == 0 ? msg : "HTTP \(code)：\(msg)"
         case .badResponse: return "服务端返回了无法解析的响应"
         case .transport(let e): return "无法连接群哨引擎：\(e.localizedDescription)"
@@ -122,18 +126,116 @@ public final class EngineClient: @unchecked Sendable {
         return try await get("/api/v1/reviews/stats", query: q)
     }
 
+    // MARK: - 写操作（第 3 步）
+
+    /// 单条人工裁决。服务端错误原文（含需要二次确认的 code）原样抛给上层。
+    @discardableResult
+    public func postReview(seq: Int64, lane: Lane, category: String = "", note: String = "") async throws -> Int64 {
+        let body: [String: Any] = [
+            "seq": seq,
+            "lane": lane.rawValue,
+            "category": category,
+            "note": note,
+        ]
+        let data = try await postJSON("/api/v1/reviews", dict: body)
+        let ack = try decodeAck(data, as: ReviewAck.self)
+        return ack.seq
+    }
+
+    /// 批量裁决。服务端自带上限（500 条）。
+    public func postReviews(seqs: [Int64], lane: Lane) async throws -> BulkAck {
+        let data = try await postJSON("/api/v1/reviews/batch",
+                                      dict: ["seqs": seqs, "lane": lane.rawValue])
+        return try decodeAck(data, as: BulkAck.self)
+    }
+
+    /// 一键同意：由服务端决定可同意的范围（它自己跳过拿不准的），壳不实现这条规则。
+    public func postConfirmAuto(seqs: [Int64]) async throws -> BulkAck {
+        let data = try await postJSON("/api/v1/reviews/confirm-auto", dict: ["seqs": seqs])
+        return try decodeAck(data, as: BulkAck.self)
+    }
+
+    /// 保存画像。空串等价于清空（服务端语义：trim 后为空走 clearProfile）。
+    @discardableResult
+    public func putProfile(_ text: String) async throws -> String {
+        let data = try await putJSON("/api/v1/profile", dict: ["profile": text])
+        let resp = try decodeAck(data, as: ProfileResp.self)
+        return resp.profile
+    }
+
+    /// 清空生成画像：删除 profile.md 并回退到 config.yaml 的基础兴趣描述。
+    @discardableResult
+    public func deleteProfile() async throws -> String {
+        let data = try await sendWithBody(path: "/api/v1/profile",
+                                          method: "DELETE", dict: nil)
+        let resp = try decodeAck(data, as: ProfileResp.self)
+        return resp.profile
+    }
+
+    /// 保存配置。二次确认由服务端裁决：换目标群 / 关闭演练必须分别带对应确认位，
+    /// 服务端会返回 `code` 让 UI 弹确认，UI 不自行判断该不该放行。
+    public func postConfig(_ req: ConfigPutRequest) async throws -> ConfigSaveAck {
+        let body = try JSONEncoder().encode(req)
+        let url = try urlFor(path: "/api/v1/config")
+        let data = try await rawSend(url: url, method: "POST", body: body)
+        return try decodeAck(data, as: ConfigSaveAck.self)
+    }
+
     // MARK: - 底层实现
+
+    private func postJSON(_ path: String, dict: [String: Any]) async throws -> Data {
+        try await sendWithBody(path: path, method: "POST", dict: dict)
+    }
+
+    private func putJSON(_ path: String, dict: [String: Any]) async throws -> Data {
+        try await sendWithBody(path: path, method: "PUT", dict: dict)
+    }
+
+    /// 统一序列化 JSON 体并发请求；nil dict 表示无体（DELETE）。
+    private func sendWithBody(path: String, method: String, dict: [String: Any]?) async throws -> Data {
+        var body: Data? = nil
+        if let dict {
+            body = try JSONSerialization.data(withJSONObject: dict)
+        }
+        let url = try urlFor(path: path)
+        return try await rawSend(url: url, method: method, body: body)
+    }
+
+    private func urlFor(path: String) throws -> URL {
+        let base = baseURL.absoluteString
+        let joined = base.hasSuffix("/")
+            ? base + trimmedPath(path)
+            : base + "/" + trimmedPath(path)
+        guard let url = URL(string: joined) else { throw EngineClientError.badResponse }
+        return url
+    }
+
+    private func trimmedPath(_ path: String) -> String {
+        path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    private func decodeAck<T: Decodable>(_ data: Data, as: T.Type) throws -> T {
+        do { return try JSONDecoder().decode(T.self, from: data) }
+        catch { throw EngineClientError.badResponse }
+    }
 
     private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [],
                                    timeout: TimeInterval = EngineClient.defaultTimeout) async throws -> T {
         var comps = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
         if !query.isEmpty { comps?.queryItems = query }
         guard let url = comps?.url else { throw EngineClientError.badResponse }
-        return try await send(url: url, method: "GET", body: nil, timeout: timeout)
+        do {
+            let data = try await rawSend(url: url, method: "GET", body: nil)
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch let e as EngineClientError {
+            throw e
+        } catch {
+            throw EngineClientError.badResponse
+        }
     }
 
-    private func send<T: Decodable>(url: URL, method: String, body: Data?,
-                                    timeout: TimeInterval) async throws -> T {
+    /// 真正发请求：401 重读令牌重试一次；错误文本来自服务端中文原文；返回原始 Data。
+    private func rawSend(url: URL, method: String, body: Data?, timeout: TimeInterval = EngineClient.defaultTimeout) async throws -> Data {
         func makeRequest(token: String) -> URLRequest {
             var req = URLRequest(url: url, timeoutInterval: timeout)
             req.httpMethod = method
@@ -157,14 +259,14 @@ public final class EngineClient: @unchecked Sendable {
             throw EngineClientError.forbidden(Self.errorMessage(from: data, fallback: "权限不足"))
         }
         guard (200..<300).contains(http.statusCode) else {
+            // 二次确认（400 + code）要能被 UI 识别，不能退化成一个普通错误。
+            if http.statusCode == 400, let code = Self.confirmationCode(from: data) {
+                throw EngineClientError.needsConfirmation(code, Self.errorMessage(from: data, fallback: "需要确认"))
+            }
             throw EngineClientError.httpStatus(http.statusCode,
                                                  Self.errorMessage(from: data, fallback: "请求失败"))
         }
-        do {
-            return try JSONDecoder().decode(T.self, from: data)
-        } catch {
-            throw EngineClientError.badResponse
-        }
+        return data
     }
 
     private func perform(_ req: URLRequest) async throws -> (Data, URLResponse?, Error?) {
@@ -181,5 +283,12 @@ public final class EngineClient: @unchecked Sendable {
             return e.error
         }
         return fallback
+    }
+
+    /// 从错误体里挑 code；没有 code 就返回 nil（普通 400）。
+    static func confirmationCode(from data: Data) -> ServerErrorCode? {
+        guard let obj = try? JSONDecoder().decode(ServerConfigError.self, from: data),
+              let code = obj.code else { return nil }
+        return code
     }
 }

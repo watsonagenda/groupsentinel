@@ -12,10 +12,13 @@ struct QunshaoApp: App {
 
     var body: some Scene {
         WindowGroup("群哨（预览）") {
-            VStack(spacing: 0) {
-                ContentView(model: model)
-                Divider()
+            TabView {
                 BoardView(model: model)
+                    .tabItem { Label("看板", systemImage: "rectangle.split.3x1") }
+                SettingsView(model: model)
+                    .tabItem { Label("设置", systemImage: "gearshape") }
+                ContentView(model: model)
+                    .tabItem { Label("引擎", systemImage: "cpu") }
             }
             .frame(minWidth: 720, minHeight: 440)
             .onAppear { model.startIfNeeded() }
@@ -109,8 +112,6 @@ final class EngineViewModel: ObservableObject {
                         return
                     }
                     self.client = try? EngineClient.from(handshake: handshake)
-                self.state = .running(handshake)
-                Task { await self.refreshStatus() }
                     self.state = .running(handshake)
                     Task { await self.refreshStatus() }
                 }
@@ -138,6 +139,21 @@ final class EngineViewModel: ObservableObject {
         }
     }
 
+    func getConfig() async throws -> ConfigSnapshot {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.getConfig()
+    }
+
+    func getProfileText() async throws -> String {
+        let status = try await getStatusResponse()
+        return status.profile
+    }
+
+    private func getStatusResponse() async throws -> StatusResponse {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.getStatus()
+    }
+
     // MARK: - 只读看板（第 2 步）
 
     func getCards(hours: Int) async throws -> CardsResponse {
@@ -158,5 +174,40 @@ final class EngineViewModel: ObservableObject {
     func getGroups() async throws -> GroupsResponse {
         guard let client else { throw EngineClientError.unauthorized }
         return try await client.getGroups()
+    }
+
+    // MARK: - 写操作（第 3 步）
+
+    @discardableResult
+    func postReview(seq: Int64, lane: Lane, category: String = "", note: String = "") async throws -> Int64 {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.postReview(seq: seq, lane: lane, category: category, note: note)
+    }
+
+    func postReviews(seqs: [Int64], lane: Lane) async throws -> BulkAck {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.postReviews(seqs: seqs, lane: lane)
+    }
+
+    func postConfirmAuto(seqs: [Int64]) async throws -> BulkAck {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.postConfirmAuto(seqs: seqs)
+    }
+
+    @discardableResult
+    func putProfile(_ text: String) async throws -> String {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.putProfile(text)
+    }
+
+    @discardableResult
+    func deleteProfile() async throws -> String {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.deleteProfile()
+    }
+
+    func postConfig(_ req: ConfigPutRequest) async throws -> ConfigSaveAck {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.postConfig(req)
     }
 }

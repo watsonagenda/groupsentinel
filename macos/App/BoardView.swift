@@ -1,8 +1,8 @@
 import SwiftUI
 import QunshaoEngine
 
-/// 第 2 步：只读看板。四泳道 + 状态栏，文案与卡片排序沿用 Web 面板。
-/// 只渲染服务端返回的卡片，不本地重排、不聚合、不裁决。
+/// 看板：第 2 步（只读）+ 第 3 步（写操作）。
+/// 纪律：只渲染服务端返回的卡片，不本地重排/聚合；二次确认由服务端裁决。
 struct BoardView: View {
     @ObservedObject var model: EngineViewModel
     @State private var board = BoardModel()
@@ -12,7 +12,38 @@ struct BoardView: View {
     @State private var scopeHours = 24
     @State private var lastError: String?
     @State private var loading = false
-    @State private var laneFilter: Lane?
+
+    // 写操作
+    @State private var selection: Set<Int64> = []
+    @State private var actionError: String?
+    @State private var confirmRequest: ConfirmRequest?
+    @State private var pendingRetry: (() async throws -> Void)?
+
+    /// 服务端要求二次确认时，由服务端的 code 触发。
+    private struct ConfirmRequest: Identifiable {
+        let id = UUID()
+        let message: String
+        let action: WriteAction
+    }
+
+    /// 确认后原样重试同一个写操作（确认位已在请求体中带上）。
+    private enum WriteAction: Identifiable {
+        case review(seq: Int64, lane: Lane)
+        case bulk(lane: Lane)
+        case confirmAuto
+        case profileClear
+
+        var id: String {
+            switch self {
+            case .review(let seq, let lane): return "review-\(seq)-\(lane.rawValue)"
+            case .bulk(let lane): return "bulk-\(lane.rawValue)"
+            case .confirmAuto: return "confirm-auto"
+            case .profileClear: return "profile-clear"
+            }
+        }
+    }
+
+    private var selectedSeqs: [Int64] { Array(selection).sorted() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -23,6 +54,21 @@ struct BoardView: View {
             } else {
                 lanes
             }
+            if let actionError {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(actionError)
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("知道了") { self.actionError = nil }
+                        .controlSize(.small)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .background(Color.orange.opacity(0.12))
+            }
             Divider()
             footer
         }
@@ -30,16 +76,39 @@ struct BoardView: View {
         .onReceive(NotificationCenter.default.publisher(for: .qunshaoDataChanged)) { _ in
             Task { await load() }
         }
+        .alert(item: $confirmRequest) { req in
+            Alert(
+                title: Text("这个操作会改变群哨的行为"),
+                message: Text(req.message),
+                primaryButton: .cancel { confirmRequest = nil },
+                secondaryButton: .destructive(Text("确认")) { Task { await runConfirmed() } }
+            )
+        }
     }
+
+    // MARK: - 顶部
 
     private var header: some View {
         HStack(spacing: 12) {
             Text("看板")
                 .font(.headline)
-            Text("AI 先把每条消息按理解放进泳道；分得不对的卡片请在网页面板里处理。")
+            Text("AI 先把每条消息按理解放进泳道。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Spacer()
+            if !selection.isEmpty {
+                Text("已选 \(selection.count) 条")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Menu("批量改判") {
+                ForEach(BoardModel.laneOrder, id: \.self) { lane in
+                    Button(LaneText.name(lane)) { Task { await bulkReview(to: lane) } }
+                }
+            }
+            .disabled(selection.isEmpty || loading)
+            Button("一键同意") { Task { await confirmAuto() } }
+                .disabled(selection.isEmpty || loading)
             scopePicker
         }
         .padding(.horizontal, 16)
@@ -60,7 +129,11 @@ struct BoardView: View {
     private var lanes: some View {
         HStack(alignment: .top, spacing: 12) {
             ForEach(BoardModel.laneOrder, id: \.self) { lane in
-                LaneColumn(lane: lane, cards: board.cards(in: lane), total: board.count(in: lane))
+                LaneColumn(lane: lane,
+                           cards: board.cards(in: lane),
+                           total: board.count(in: lane),
+                           selection: $selection,
+                           onReview: { card, newLane in Task { await review(card.seq, to: newLane) } })
             }
         }
         .padding(16)
@@ -95,8 +168,11 @@ struct BoardView: View {
         .padding(.vertical, 8)
     }
 
+    // MARK: - 数据
+
     private func load() async {
         loading = true
+        selection.removeAll()
         defer { loading = false }
         do {
             let cards = try await model.getCards(hours: scopeHours)
@@ -112,6 +188,85 @@ struct BoardView: View {
     private func loadStats() async {
         stats = try? await model.getReviewStats(scopeHours: scopeHours)
     }
+
+    // MARK: - 写操作
+
+    private func review(_ seq: Int64, to lane: Lane) async {
+        do {
+            _ = try await model.postReview(seq: seq, lane: lane)
+            actionError = nil
+            selection.removeAll()
+            await load()
+        } catch let e as EngineClientError {
+            handleWriteError(e, action: .review(seq: seq, lane: lane), retry: {
+                _ = try await self.model.postReview(seq: seq, lane: lane)
+            })
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func bulkReview(to lane: Lane) async {
+        guard !selectedSeqs.isEmpty else { return }
+        let seqs = selectedSeqs
+        do {
+            let ack = try await model.postReviews(seqs: seqs, lane: lane)
+            actionError = ack.skipped > 0 ? "\(ack.skipped) 条不在当前窗口，已跳过" : nil
+            selection.removeAll()
+            await load()
+        } catch let e as EngineClientError {
+            handleWriteError(e, action: .bulk(lane: lane), retry: {
+                _ = try await self.model.postReviews(seqs: seqs, lane: lane)
+            })
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    /// 一键同意：由服务端决定哪些能同意（它自己跳过拿不准的）。
+    private func confirmAuto() async {
+        guard !selectedSeqs.isEmpty else { return }
+        let seqs = selectedSeqs
+        do {
+            let ack = try await model.postConfirmAuto(seqs: seqs)
+            actionError = ack.skipped > 0 ? "\(ack.skipped) 条没有可同意的模型建议，已跳过" : nil
+            selection.removeAll()
+            await load()
+        } catch let e as EngineClientError {
+            handleWriteError(e, action: .confirmAuto, retry: {
+                _ = try await self.model.postConfirmAuto(seqs: seqs)
+            })
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    /// 需要二次确认 → 记下动作；其它错误 → 原文显示，不静默吞。
+    private func handleWriteError(_ e: EngineClientError, action: WriteAction,
+                                 retry: @escaping () async throws -> Void) {
+        if case .needsConfirmation(_, let message) = e {
+            confirmRequest = ConfirmRequest(message: message, action: action)
+            pendingRetry = retry
+            return
+        }
+        actionError = e.localizedDescription
+    }
+
+    /// 点击确认后原样重试（确认位已在请求里带上）。
+    private func runConfirmed() async {
+        guard let retry = pendingRetry else { return }
+        pendingRetry = nil
+        confirmRequest = nil
+        do {
+            try await retry()
+            actionError = nil
+            await load()
+        } catch let e as EngineClientError {
+            actionError = e.localizedDescription
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
 }
 
 private extension Notification.Name {
@@ -124,6 +279,8 @@ private struct LaneColumn: View {
     let lane: Lane
     let cards: [Card]
     let total: Int
+    @Binding var selection: Set<Int64>
+    let onReview: (Card, Lane) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -149,7 +306,15 @@ private struct LaneColumn: View {
                             .frame(maxWidth: .infinity)
                     } else {
                         ForEach(cards) { card in
-                            CardRow(card: card)
+                            CardRow(card: card, selected: selection.contains(card.seq)) {
+                                if selection.contains(card.seq) {
+                                    selection.remove(card.seq)
+                                } else {
+                                    selection.insert(card.seq)
+                                }
+                            } onReview: { newLane in
+                                onReview(card, newLane)
+                            }
                         }
                     }
                 }
@@ -161,10 +326,16 @@ private struct LaneColumn: View {
 
 private struct CardRow: View {
     let card: Card
+    let selected: Bool
+    let onToggle: () -> Void
+    let onReview: (Lane) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
+                Toggle("", isOn: Binding(get: { selected }, set: { _ in onToggle() }))
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
                 Text("\(card.seq)")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -177,6 +348,18 @@ private struct CardRow: View {
                         .clipShape(Capsule())
                 }
                 Spacer()
+                Menu {
+                    ForEach(BoardModel.laneOrder, id: \.self) { lane in
+                        if lane != card.lane {
+                            Button("改判为「\(LaneText.name(lane))」") { onReview(lane) }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "arrow.left.arrow.right")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("把这条改判到别的泳道")
             }
             Text(card.text)
                 .font(.callout)
