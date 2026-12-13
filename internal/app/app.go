@@ -802,7 +802,7 @@ func expandHome(p, baseDir string) string {
 // 壳（Swift）只消费本函数的输出，不自行实现目录查找链——否则
 // deploy_dir.txt / QUNSHAO_DIR 的语义会出现第二份真相。
 func ResolveConfigPath(given string) (string, error) {
-	return resolveConfigPathFromGivenAndExeDir(given, "")
+	return resolveConfigPathFromExeDir(given, "")
 }
 
 // resolveConfigPathFromExeDir 与 ResolveConfigPath 相同，但允许注入 exeDir，
