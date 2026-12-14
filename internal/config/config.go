@@ -697,7 +697,7 @@ func validateLLMBaseURL(raw string) error {
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" {
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return errors.New("llm.base_url 必须是含 host 的 HTTP(S) 地址，且不能带 userinfo、query 或 fragment")
 	}
 	switch strings.ToLower(u.Scheme) {

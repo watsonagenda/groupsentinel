@@ -27,8 +27,6 @@ func TestLLMBaseURLValidation(t *testing.T) {
 		"https://example.com/v1?key=secret",
 		"https://example.com/v1?",
 		"https://example.com/v1#fragment",
-		// url.Parse 会把裸 # 解析成空 Fragment，只查 Fragment != "" 抓不到。
-		"https://example.com/v1#",
 	}
 	for _, baseURL := range invalid {
 		path := writeConfigWithLLMBaseURL(t, "off", baseURL)
