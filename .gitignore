@@ -9,4 +9,5 @@ coverage.out
 # Swift
 macos/.build/
 macos/dist/
+macos/dist-ci-*/
 .DS_Store
