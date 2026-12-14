@@ -31,11 +31,14 @@ public final class EngineProcess: EngineManaging, @unchecked Sendable {
     private let binaryURL: URL
     private let workingDirectory: URL
     private let stderrLogURL: URL?
-    private let process = Process()
-    private let stdoutPipe = Pipe()
-    private let stderrPipe = Pipe()
+    /// `Process` 不能复用：同一个实例第二次 run() 是空操作（引擎照旧跑旧的），
+    /// 于是「保存后立即重启」会静默失败。每次 start() 都新建一个。
+    private var process = Process()
+    private var stdoutPipe = Pipe()
+    private var stderrPipe = Pipe()
     private let queue = DispatchQueue(label: "com.watsonagenda.qunshao.engineproc")
     private var stdoutBuffer = Data()
+    /// 只对「这一次启动」有效：重启后必须再次交付握手，否则壳会停在旧会话上。
     private var handshakeDelivered = false
 
     public init(binaryURL: URL, workingDirectory: URL, stderrLogURL: URL? = nil) {
@@ -49,6 +52,17 @@ public final class EngineProcess: EngineManaging, @unchecked Sendable {
 
     public func start(onHandshake: @escaping @Sendable (Handshake) -> Void,
                       onExit: @escaping @Sendable (Int32) -> Void) throws {
+        // 每次启动都是全新的一次进程会话：错误的复用会让 run() 变成空操作，
+        // 也会让上一轮遗留的管道回调继续往旧进程上写。全部重置。
+        process = Process()
+        // 旧管道上的回调指向已经死掉的文件描述符，先摘掉再整套换新，
+        // 否则上一轮的残留数据会混进新一次握手的解析。
+        stdoutPipe.fileHandleForReading.readabilityHandler = nil
+        stderrPipe.fileHandleForReading.readabilityHandler = nil
+        stdoutPipe = Pipe()
+        stderrPipe = Pipe()
+        stdoutBuffer.removeAll()
+        handshakeDelivered = false
         process.executableURL = binaryURL
         process.arguments = ["app", "--managed"]
         // CWD 必须是配置目录，否则 storage.path 相对路径会分叉出第二份 data/。
