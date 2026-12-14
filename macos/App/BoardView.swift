@@ -400,10 +400,48 @@ private struct CardRow: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
+            judgementLine
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
         .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+
+    /// 判定依据（需求 §6 第 4 条）：importance / category / reason 必须可见。
+    /// 没有判定信息时不渲染这一行，不占地方；模型拿不准时显式说明。
+    @ViewBuilder
+    private var judgementLine: some View {
+        let hasJudgement = !(card.category ?? "").isEmpty || !(card.reason ?? "").isEmpty
+        if hasJudgement {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("判定：\(LaneText.name(card.lane))")
+                        .font(.caption2.weight(.medium))
+                    if !(card.category ?? "").isEmpty {
+                        Text(card.category!)
+                            .font(.caption2)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.12))
+                            .clipShape(Capsule())
+                    }
+                    Spacer(minLength: 0)
+                }
+                if let reason = card.reason, !reason.isEmpty {
+                    Text("理由：\(reason)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                if card.uncertain {
+                    // 红线第 5 条的界面体现：模型拿不准，交给人定。
+                    Text("模型拿不准，请人工确认")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
     }
 }
