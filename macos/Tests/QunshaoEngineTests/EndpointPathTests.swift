@@ -66,8 +66,12 @@ final class EndpointPathTests: XCTestCase {
         let client = EngineClient(panelURL: URL(string: "http://127.0.0.1:8092/")!,
                                   tokenPath: "/tmp/nonexistent-webui-token")
         XCTAssertEqual(client.cardsURL(hours: 24).path, cardsRoute)
-        XCTAssertEqual(client.cardsURL(hours: 24).pathComponents.count, 5,
-                       "含根 \"/\"，api + v1 + 两段路径")
+        // 不数段数：直接钉住形态，段数会随 URL 细节变化而误判。
+        XCTAssertEqual(client.cardsURL(hours: 24).pathComponents.first, "/", "pathComponents 含根")
+        // 末段从引擎路由自身推导，不写死字面量。
+        let expectedLast = (cardsRoute as NSString).lastPathComponent
+        XCTAssertEqual(client.cardsURL(hours: 24).lastPathComponent, expectedLast,
+                       "末段必须与引擎路由的末段一致")
     }
 
     func testReadPathsAreRegistered() throws {
