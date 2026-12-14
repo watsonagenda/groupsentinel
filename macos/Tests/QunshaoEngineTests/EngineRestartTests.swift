@@ -54,7 +54,7 @@ final class EngineRestartTests: XCTestCase {
             onExit: { _ in }
         )
         XCTAssertEqual(waitUntil(5) { handshakes.value == 1 }, true, "首次握手必须交付")
-        XCTAssertEqual((try String(contentsOf: counter)).trimmingCharacters(in: .whitespacesAndNewlines), "1")
+        XCTAssertEqual((try String(contentsOf: counter, encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines), "1")
 
         let firstPID = process.processIdentifier
         XCTAssertTrue(process.stop(gracePeriod: 5), "stop 应在宽限期内体面收掉引擎")
@@ -67,7 +67,7 @@ final class EngineRestartTests: XCTestCase {
         )
         XCTAssertEqual(waitUntil(8) { handshakes.value == 2 }, true,
                        "重启后第二次握手必须再次交付（历史上被 handshakeDelivered 吞掉）")
-        XCTAssertEqual((try String(contentsOf: counter)).trimmingCharacters(in: .whitespacesAndNewlines), "2",
+        XCTAssertEqual((try String(contentsOf: counter, encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines), "2",
                        "必须是新启动的进程，而不是复用旧 Process 的空操作")
         XCTAssertTrue(waitUntil(3) { process.isRunning }, "新引擎应处于运行状态")
         XCTAssertNotEqual(process.processIdentifier, firstPID, "新引擎必须是另一个进程")
@@ -104,7 +104,7 @@ final class EngineRestartTests: XCTestCase {
         let handshakes = HandshakeCountBox()
         try process.start(onHandshake: { _ in handshakes.increment() }, onExit: { _ in })
         XCTAssertEqual(waitUntil(5) { handshakes.value == 1 }, true)
-        XCTAssertTrue(waitUntil(5) { (try? String(contentsOf: logURL))?.contains("run-marker-") == true },
+        XCTAssertTrue(waitUntil(5) { (try? String(contentsOf: logURL, encoding: .utf8))?.contains("run-marker-") == true },
                       "首次启动的 stderr 应写入日志")
 
         XCTAssertTrue(process.stop(gracePeriod: 5))
@@ -116,7 +116,7 @@ final class EngineRestartTests: XCTestCase {
         let deadline = Date().addingTimeInterval(5)
         var text = ""
         while Date() < deadline {
-            text = (try? String(contentsOf: logURL)) ?? ""
+            text = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
             if text.components(separatedBy: "run-marker-").count > 2 { break }
             Thread.sleep(forTimeInterval: 0.1)
         }
