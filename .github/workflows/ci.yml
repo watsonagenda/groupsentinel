@@ -42,6 +42,8 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go build -tags gui -o dist/qunshao-gui ./cmd/qunshao
+      - name: generate-icon
+        run: python3 -I packaging/macos/gen_icon.py
       - name: package-app
         env:
           VERSION: "0.0.0"
@@ -49,7 +51,11 @@ jobs:
           chmod +x packaging/macos/build_gui_app.sh
           packaging/macos/build_gui_app.sh dist/qunshao-gui dist
           test -x "dist/群哨.app/Contents/MacOS/qunshao"
+          test -s "dist/群哨.app/Contents/Resources/AppIcon.icns"
+          test "$(plutil -extract CFBundleIconFile raw -o - "dist/群哨.app/Contents/Info.plist")" = "AppIcon"
+          test "$(plutil -extract LSMinimumSystemVersion raw -o - "dist/群哨.app/Contents/Info.plist")" = "15.0"
           ditto -c -k --keepParent "dist/群哨.app" dist/qunshao-macos-arm64.zip
+          unzip -l dist/qunshao-macos-arm64.zip | grep -q "群哨.app/Contents/Resources/AppIcon.icns"
           ls -la dist
       - uses: actions/upload-artifact@v4
         with:
@@ -95,12 +101,18 @@ jobs:
           GOOS: darwin
           GOARCH: arm64
         run: go build -trimpath -ldflags="-s -w" -o macos/.build/qunshao-engine ./cmd/qunshao
+      - name: generate-icon
+        run: python3 -I packaging/macos/gen_icon.py
       - name: package-app
         env:
           VERSION: "0.0.0"
         run: |
           chmod +x macos/scripts/package_app.sh
           macos/scripts/package_app.sh
+          test -s "macos/dist/群哨（预览）.app/Contents/Resources/AppIcon.icns"
+          test "$(plutil -extract CFBundleIconFile raw -o - "macos/dist/群哨（预览）.app/Contents/Info.plist")" = "AppIcon"
+          test "$(plutil -extract LSMinimumSystemVersion raw -o - "macos/dist/群哨（预览）.app/Contents/Info.plist")" = "15.0"
+          unzip -l macos/dist/qunshao-macos-preview-arm64.zip | grep -q "AppIcon.icns"
           ls -la macos/dist
       - name: zero-residue-smoke
         run: |

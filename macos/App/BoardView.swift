@@ -10,6 +10,7 @@ struct BoardView: View {
     @State private var digest: DigestPreview?
     @State private var groups: [GroupsResponse.Group] = []
     @State private var scopeHours = 24
+    @State private var searchText = ""
     @State private var lastError: String?
     @State private var loading = false
 
@@ -44,16 +45,30 @@ struct BoardView: View {
     }
 
     private var selectedSeqs: [Int64] { Array(selection).sorted() }
+    private var visibleBoard: BoardModel {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return board }
+        return BoardModel(cards: board.cards.filter { card in
+            [card.text, card.senderName, card.groupName, card.category, card.reason]
+                .compactMap { $0 }
+                .contains { $0.localizedCaseInsensitiveContains(query) }
+        })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             Divider()
-            if board.cards.isEmpty && !loading {
-                if let lastError {
-                    errorState(lastError)
+            let failure = LoadFailurePresentation(hasData: !board.cards.isEmpty, message: lastError)
+            if let message = failure.inlineMessage {
+                RefreshErrorBanner(message: message) { Task { await load() } }
+                Divider()
+            }
+            if visibleBoard.cards.isEmpty && !loading {
+                if let message = failure.blockingMessage {
+                    errorState(message)
                 } else {
-                emptyState
+                    emptyState
                 }
             } else {
                 lanes
@@ -83,6 +98,22 @@ struct BoardView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .qunshaoDataChanged)) { _ in
             Task { await load() }
+        }
+        .searchable(text: $searchText, placement: .toolbar, prompt: "搜索消息")
+        .onChange(of: searchText) { _, _ in
+            selection.removeAll()
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Task { await load() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help("刷新看板")
+                .accessibilityLabel("刷新看板")
+                .disabled(loading)
+            }
         }
         .alert(item: $confirmRequest) { req in
             Alert(
@@ -135,23 +166,30 @@ struct BoardView: View {
     }
 
     private var lanes: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ForEach(BoardModel.laneOrder, id: \.self) { lane in
-                LaneColumn(lane: lane,
-                           cards: board.cards(in: lane),
-                           total: board.count(in: lane),
-                           selection: $selection,
-                           onReview: { card, newLane in Task { await review(card.seq, to: newLane) } })
+        ScrollView(.horizontal) {
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(BoardModel.laneOrder, id: \.self) { lane in
+                    LaneColumn(lane: lane,
+                               cards: visibleBoard.cards(in: lane),
+                               total: visibleBoard.count(in: lane),
+                               selection: $selection,
+                               onReview: { card, newLane in Task { await review(card.seq, to: newLane) } })
+                    .frame(width: 240)
+                }
             }
+            .padding(16)
         }
-        .padding(16)
     }
 
     private var emptyState: some View {
         VStack(spacing: 6) {
-            Text("这个范围里没有卡片")
+            Text(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                 ? "这个范围里没有卡片"
+                 : "没有匹配的消息")
                 .font(.headline)
-            Text("消息进来后，AI 会把它们分到这里。")
+            Text(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                 ? "消息进来后，AI 会把它们分到这里。"
+                 : "换个关键词试试。")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -200,11 +238,11 @@ struct BoardView: View {
 
     private func load() async {
         loading = true
-        selection.removeAll()
         defer { loading = false }
         do {
             let cards = try await model.getCards(hours: scopeHours)
             board = BoardModel.make(cards)
+            selection.removeAll()
             lastError = nil
             await loadStats()
             digest = try? await model.getDigestPreview(hours: scopeHours)

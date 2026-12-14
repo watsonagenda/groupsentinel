@@ -107,6 +107,24 @@ func AccessTokenConfigured(token string) bool {
 	return token != "" && token != AccessTokenPlaceholder
 }
 
+// LLMKeyConfigured 区分空白占位文本和真实模型密钥。
+func LLMKeyConfigured(key string) bool {
+	return strings.TrimSpace(key) != ""
+}
+
+func groupAllowlistNeedsSetup(groups []string) bool {
+	if len(groups) == 0 {
+		return true
+	}
+	for _, group := range groups {
+		group = strings.TrimSpace(group)
+		if group == "" || strings.HasPrefix(strings.ToUpper(group), "REPLACE_") {
+			return true
+		}
+	}
+	return false
+}
+
 type Rules struct {
 	GroupAllowlist  []string `yaml:"group_allowlist"`
 	DropPatterns    []string `yaml:"drop_patterns"`
@@ -440,6 +458,9 @@ func load(path string, setup bool) (*Config, []string, error) {
 	cfg.applyDefaults()
 	applyEnv(cfg)
 	if setup {
+		if err := validateLLMBaseURL(cfg.LLM.BaseURL); err != nil {
+			return nil, nil, err
+		}
 		return cfg, cfg.missingForSetup(), nil
 	}
 	if err := cfg.Validate(); err != nil {
@@ -453,7 +474,7 @@ func (c *Config) MissingForSetup() []string { return c.missingForSetup() }
 
 func (c *Config) missingForSetup() []string {
 	var out []string
-	if len(c.Rules.GroupAllowlist) == 0 || (len(c.Rules.GroupAllowlist) == 1 && strings.HasPrefix(c.Rules.GroupAllowlist[0], "REPLACE_")) {
+	if groupAllowlistNeedsSetup(c.Rules.GroupAllowlist) {
 		out = append(out, "rules.group_allowlist：要监控哪些群")
 	}
 	if c.Sink.GroupID == "" || strings.HasPrefix(c.Sink.GroupID, "REPLACE_") {
@@ -462,7 +483,7 @@ func (c *Config) missingForSetup() []string {
 	if !AccessTokenConfigured(c.Source.AccessToken) {
 		out = append(out, "source.access_token：协议端访问令牌")
 	}
-	if c.LLM.Provider != "off" && (c.LLM.BaseURL == "" || c.LLM.APIKey == "" || c.LLM.Model == "") {
+	if c.LLM.Provider != "off" && (c.LLM.BaseURL == "" || !LLMKeyConfigured(c.LLM.APIKey) || c.LLM.Model == "") {
 		out = append(out, "llm：分类模型配置（base_url / api_key / model）")
 	}
 	return out
@@ -607,7 +628,7 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if c.LLM.Provider != "off" {
-		if c.LLM.BaseURL == "" || c.LLM.APIKey == "" || c.LLM.Model == "" {
+		if c.LLM.BaseURL == "" || !LLMKeyConfigured(c.LLM.APIKey) || c.LLM.Model == "" {
 			return errors.New("llm.base_url / api_key / model 未配置（或把 provider 设为 off）")
 		}
 	}
@@ -674,7 +695,7 @@ func validateLLMBaseURL(raw string) error {
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil ||
-		u.RawQuery != "" || u.Fragment != "" {
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return errors.New("llm.base_url 必须是含 host 的 HTTP(S) 地址，且不能带 userinfo、query 或 fragment")
 	}
 	switch strings.ToLower(u.Scheme) {

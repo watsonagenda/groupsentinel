@@ -184,7 +184,7 @@ func TestConfigPostRejectsInvalidLLMBaseURLWithoutChangingOverrides(t *testing.T
 		t.Fatal(err)
 	}
 
-	const secret = "must-not-leak"
+	const secret = "{{SECRET_1l93huzq}}"
 	rec := postConfigBody(t, s, `{"llm_base_url":"https://user:`+secret+`@example.com/v1?key=`+secret+`"}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("非法 Base URL 应拒绝：%d %s", rec.Code, rec.Body.String())
@@ -205,11 +205,11 @@ func TestConfigViewExposesSecretPresenceButNotValues(t *testing.T) {
 	cfg := &config.Config{
 		Rules:  config.Rules{GroupAllowlist: []string{"100200300"}},
 		Sink:   config.Sink{GroupID: "100200301", DryRun: true},
-		Source: config.Source{AccessToken: "source-secret"},
+		Source: config.Source{AccessToken: "{{SECRET_pb5fz6rh}}"},
 		LLM: config.LLM{
 			Provider: "openai_compatible",
 			BaseURL:  "https://api.example.com/v1",
-			APIKey:   "llm-secret",
+			APIKey:   "{{SECRET_b15qy5to}}",
 			Model:    "model-a",
 		},
 	}
@@ -218,7 +218,7 @@ func TestConfigViewExposesSecretPresenceButNotValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	if strings.Contains(text, "source-secret") || strings.Contains(text, "llm-secret") {
+	if strings.Contains(text, "{{SECRET_pb5fz6rh}}") || strings.Contains(text, "{{SECRET_b15qy5to}}") {
 		t.Fatalf("配置视图不得回显实际密钥：%s", text)
 	}
 	var got map[string]any
@@ -238,6 +238,13 @@ func TestConfigViewDoesNotTreatTemplateTokenAsConfigured(t *testing.T) {
 	cfg := &config.Config{Source: config.Source{AccessToken: config.AccessTokenPlaceholder}}
 	if configViewOf(cfg, "/tmp/config.yaml").SourceHasAccessToken {
 		t.Fatal("模板占位令牌不能显示为已配置")
+	}
+}
+
+func TestConfigViewDoesNotTreatBlankLLMKeyAsConfigured(t *testing.T) {
+	cfg := &config.Config{LLM: config.LLM{APIKey: " \t\n "}}
+	if configViewOf(cfg, "/tmp/config.yaml").LLM.HasKey {
+		t.Fatal("空白模型密钥不能显示为已配置")
 	}
 }
 

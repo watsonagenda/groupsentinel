@@ -9,61 +9,109 @@ import QunshaoEngine
 struct QunshaoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = EngineViewModel()
-    @State private var activeTab: AppTab? = .board
+    @State private var activeSidebar: AppSidebar? = .board
+    @State private var wizardDraft = SetupWizardDraft()
+    @State private var wizardVisible = false
+    @State private var wizardDeferred = false
 
     var body: some Scene {
         WindowGroup("群哨（预览）") {
-            TabView(selection: $activeTab) {
-                BoardView(model: model)
-                    .tabItem { Label("看板", systemImage: "rectangle.split.3x1") }
-                    .tag(AppTab.board)
-                TrainingView(model: model)
-                    .tabItem { Label("训练", systemImage: "graduationcap") }
-                    .tag(AppTab.training)
-                AnalysisView(model: model)
-                    .tabItem { Label("分析", systemImage: "wand.and.stars") }
-                    .tag(AppTab.analysis)
-                RulesView(model: model)
-                    .tabItem { Label("机制", systemImage: "text.badge.checkmark") }
-                    .tag(AppTab.rules)
-                AssistantView(model: model)
-                    .tabItem { Label("助理", systemImage: "bubble.left.and.text.bubble.right") }
-                    .tag(AppTab.assistant)
-                SettingsView(model: model)
-                    .tabItem { Label("设置", systemImage: "gearshape") }
-                    .tag(AppTab.settings)
-                ContentView(model: model)
-                    .tabItem { Label("引擎", systemImage: "cpu") }
-                    .tag(AppTab.engine)
-            }
-            .tabViewStyle(.automatic)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                // 只在真的缺项时显示；status 请求失败时 ViewModel 给的是
-                // 「未知即未完成」的保守值，填齐后由下一次 status 刷新清除。
-                if let guidance = model.setupGuidance, !guidance.isComplete {
-                    SetupGuidanceBanner(
-                        guidance: guidance,
-                        configDirectory: model.configDirectory,
-                        onFillSettings: {
-                            NotificationCenter.default.post(
-                                name: .qunshaoSelectTab,
-                                object: nil,
-                                userInfo: ["tab": AppTab.settings.rawValue]
-                            )
-                        },
-                        onOpenConfig: openConfigDirectory
-                    )
+            NavigationSplitView {
+                List(selection: $activeSidebar) {
+                    ForEach(AppSidebar.allCases) { item in
+                        NavigationLink(value: item) {
+                            Label(item.title, systemImage: item.image)
+                        }
+                    }
                 }
+                .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
+                .glassSidebar()
+            } detail: {
+                VStack(spacing: 0) {
+                    // 横幅放在详情列内，不能覆盖侧边栏或页面工具条。
+                    if let guidance = model.setupGuidance, !guidance.isComplete {
+                        SetupGuidanceBanner(
+                            guidance: guidance,
+                            configDirectory: model.configDirectory,
+                            onFillWizard: {
+                                wizardDeferred = true
+                                wizardDraft = model.makeSetupWizardDraft()
+                                wizardDraft.resume()
+                                wizardVisible = true
+                            },
+                            onOpenConfig: openConfigDirectory
+                        )
+                        Divider()
+                    }
+                    sidebarContent
+                }
+                .background(Color(nsColor: .windowBackgroundColor))
+                .frame(minWidth: 620)
             }
-            .frame(minWidth: 720, minHeight: 440)
+            .sheet(isPresented: $wizardVisible) {
+                SetupWizardView(
+                    model: model,
+                    draft: $wizardDraft,
+                    configDirectory: model.configDirectory,
+                    onLater: {
+                        wizardDraft.deferUntilLater()
+                        wizardVisible = false
+                        wizardDeferred = true
+                    },
+                    onComplete: { _ in
+                        wizardVisible = false
+                    }
+                )
+            }
+            .frame(minWidth: 840, minHeight: 480)
             .onAppear { model.startIfNeeded() }
-            .onReceive(NotificationCenter.default.publisher(for: .qunshaoSelectTab)) { note in
-                if let raw = note.userInfo?["tab"] as? String, let tab = AppTab(rawValue: raw) {
-                    activeTab = tab
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(15))
+                    guard !Task.isCancelled else { break }
+                    await model.refreshStatus()
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .qunshaoSelectSidebar)) { note in
+                if let raw = note.userInfo?["sidebar"] as? String,
+                   let item = AppSidebar(rawValue: raw) {
+                    activeSidebar = item
+                }
+            }
+            .onChange(of: model.setupGuidance) { _, guidance in
+                guard let guidance, !guidance.isComplete, !wizardDeferred, !wizardVisible else { return }
+                wizardDraft = model.makeSetupWizardDraft()
+                wizardVisible = true
             }
         }
-        .defaultSize(width: 860, height: 540)
+        .defaultSize(width: 920, height: 560)
+    }
+
+    @ViewBuilder
+    private var sidebarContent: some View {
+        switch activeSidebar {
+        case .board:
+            BoardView(model: model)
+        case .deferred:
+            DeferredView(model: model)
+        case .digest:
+            DigestView(model: model)
+        case .training:
+            TrainingView(model: model)
+        case .analysis:
+            AnalysisView(model: model)
+        case .rules:
+            RulesView(model: model)
+        case .assistant:
+            AssistantView(model: model)
+        case .settings:
+            SettingsView(model: model)
+        case .engine:
+            ContentView(model: model)
+        case nil:
+            BoardView(model: model)
+        }
     }
 
     private func openConfigDirectory(_ directory: String) {
@@ -76,25 +124,54 @@ struct QunshaoApp: App {
     }
 }
 
-enum AppTab: String, Hashable {
-    case board, training, analysis, rules, assistant, settings, engine
+enum AppSidebar: String, CaseIterable, Identifiable, Hashable {
+    case board, deferred, digest, training, analysis, rules, assistant, settings, engine
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .board: return "看板"
+        case .deferred: return "待定"
+        case .digest: return "日报"
+        case .training: return "训练"
+        case .analysis: return "分析"
+        case .rules: return "机制"
+        case .assistant: return "助理"
+        case .settings: return "设置"
+        case .engine: return "引擎"
+        }
+    }
+
+    var image: String {
+        switch self {
+        case .board: return "rectangle.split.3x1"
+        case .deferred: return "tray.full"
+        case .digest: return "doc.text"
+        case .training: return "graduationcap"
+        case .analysis: return "wand.and.stars"
+        case .rules: return "text.badge.checkmark"
+        case .assistant: return "bubble.left.and.text.bubble.right"
+        case .settings: return "gearshape"
+        case .engine: return "cpu"
+        }
+    }
 }
 
 extension Notification.Name {
-    static let qunshaoSelectTab = Notification.Name("QunshaoSelectTab")
+    static let qunshaoSelectSidebar = Notification.Name("QunshaoSelectSidebar")
 }
 
-/// 「去填写」→ 切到设置页。用通知把选择请求送到持有 TabView 状态的场景层，
-/// 而不是把内部 Binding 塞进 Environment（macOS 上不可靠）。
+/// 「去填写」→ 打开向导。这里保留扩展位置，避免其它页面继续引用旧通知名。
 extension SetupGuidanceBanner {
-    static let selectSettingsNotification = Notification.Name("QunshaoSelectTab")
+    static let selectSettingsNotification = Notification.Name("QunshaoSelectSidebar")
 }
 
 /// 未填齐必填配置时常驻；填齐后由 ViewModel 重新读取 status 自动消失。
 private struct SetupGuidanceBanner: View {
     let guidance: SetupGuidance
     let configDirectory: String
-    let onFillSettings: () -> Void
+    let onFillWizard: () -> Void
     let onOpenConfig: (String) -> Void
 
     var body: some View {
@@ -116,7 +193,7 @@ private struct SetupGuidanceBanner: View {
                 .controlSize(.small)
                 .disabled(configDirectory.isEmpty)
                 .accessibilityLabel("在 Finder 中打开配置文件")
-            Button("去填写", action: onFillSettings)
+            Button("去填写", action: onFillWizard)
                 .controlSize(.small)
         }
         // 注意：不要用 accessibilityElement(children: .combine) 把横幅合成一个元素，
@@ -141,6 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 /// 全局单例只持有「停止」这一个副作用，保证三条退出路径共用同一份实现。
+@MainActor
 final class EngineRuntime {
     static let shared = EngineRuntime()
     private var process: EngineProcess?
@@ -171,6 +249,7 @@ final class EngineViewModel: ObservableObject {
     @Published private(set) var pending: Int = 0
     @Published private(set) var dryRun: Bool = true
     @Published private(set) var setupGuidance: SetupGuidance?
+    private var latestStatus: StatusResponse?
     /// 引擎配置所在目录。握手时就记下，引擎退出后仍可用（查日志/重启都要用）。
     @Published private(set) var configDirectory: String = ""
     private var client: EngineClient?
@@ -242,7 +321,9 @@ final class EngineViewModel: ObservableObject {
             connected = status.sourceConnected
             pending = status.pending
             dryRun = status.dryRun
+            latestStatus = status
             setupGuidance = SetupGuidance(status: status)
+            lastError = nil
         } catch {
             lastError = error.localizedDescription
         }
@@ -251,6 +332,10 @@ final class EngineViewModel: ObservableObject {
     func getConfig() async throws -> ConfigSnapshot {
         guard let client else { throw EngineClientError.unauthorized }
         return try await client.getConfig()
+    }
+
+    func makeSetupWizardDraft() -> SetupWizardDraft {
+        SetupWizardDraft(status: latestStatus ?? .placeholder)
     }
 
     func getProfileText() async throws -> String {
@@ -286,6 +371,11 @@ final class EngineViewModel: ObservableObject {
     func getCards(sessionID: String) async throws -> CardsResponse {
         guard let client else { throw EngineClientError.unauthorized }
         return try await client.getCards(sessionID: sessionID)
+    }
+
+    func getDeferredCards() async throws -> CardsResponse {
+        guard let client else { throw EngineClientError.unauthorized }
+        return try await client.getCards(lane: .deferred)
     }
 
     func getReviewStats(scopeHours: Int) async throws -> ReviewStats {

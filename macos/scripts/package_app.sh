@@ -9,9 +9,12 @@
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_ROOT="$(cd "$ROOT/.." && pwd)"
 VERSION="${VERSION:-0.0.0}"
 DIST="$ROOT/dist"
 APP="$DIST/群哨（预览）.app"
+ICON_PNG="${QUNSHAO_ICON_PNG:-$REPO_ROOT/packaging/macos/icon.png}"
+MAKE_ICNS="${QUNSHAO_MAKE_ICNS:-$REPO_ROOT/packaging/macos/make_icns.sh}"
 
 # 1) Swift 可执行（release 构建）
 SWIFT_BIN="$ROOT/.build/release/Qunshao"
@@ -35,6 +38,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$SWIFT_BIN" "$APP/Contents/MacOS/Qunshao"
 cp "$ENGINE_BIN" "$APP/Contents/Resources/qunshao-engine"
 chmod +x "$APP/Contents/MacOS/Qunshao" "$APP/Contents/Resources/qunshao-engine"
+"$MAKE_ICNS" "$ICON_PNG" "$APP/Contents/Resources/AppIcon.icns"
+[ -s "$APP/Contents/Resources/AppIcon.icns" ] || {
+	echo "应用图标资源缺失：$APP/Contents/Resources/AppIcon.icns" >&2
+	exit 1
+}
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -46,10 +54,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>CFBundleIdentifier</key><string>com.watsonagenda.qunshao.preview</string>
 	<key>CFBundleExecutable</key><string>Qunshao</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<key>CFBundleShortVersionString</key><string>${VERSION}</string>
 	<key>CFBundleVersion</key><string>${VERSION}</string>
-	<key>LSMinimumSystemVersion</key><string>13.0</string>
+	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>

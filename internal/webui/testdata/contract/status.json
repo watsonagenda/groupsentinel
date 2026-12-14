@@ -10,6 +10,8 @@
   "groups": [
     "group-1"
   ],
+  "llm_base_url": "",
+  "llm_has_key": false,
   "llm_provider": "",
   "pending": 1,
   "sink_group": "target-group",

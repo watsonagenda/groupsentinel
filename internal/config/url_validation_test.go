@@ -25,6 +25,7 @@ func TestLLMBaseURLValidation(t *testing.T) {
 		"ftp://example.com/v1",
 		"https://user:secret@example.com/v1",
 		"https://example.com/v1?key=secret",
+		"https://example.com/v1?",
 		"https://example.com/v1#fragment",
 	}
 	for _, baseURL := range invalid {
@@ -37,6 +38,17 @@ func TestLLMBaseURLValidation(t *testing.T) {
 		if strings.Contains(err.Error(), "secret") {
 			t.Errorf("校验错误不得回显 URL 内容：%v", err)
 		}
+	}
+}
+
+func TestLoadForSetupRejectsUnsafeLLMBaseURL(t *testing.T) {
+	path := writeConfigWithLLMBaseURL(t, "off", "https://user:secret-key@example.com/v1?key=query-secret")
+	_, _, err := LoadForSetup(path)
+	if err == nil {
+		t.Fatal("setup 加载也不得放行带凭据的 Base URL")
+	}
+	if strings.Contains(err.Error(), "secret-key") || strings.Contains(err.Error(), "query-secret") {
+		t.Fatalf("校验错误不得回显 URL 凭据：%v", err)
 	}
 }
 

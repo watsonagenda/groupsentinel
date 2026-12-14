@@ -32,7 +32,9 @@ type statusResp struct {
 	Profile              string         `json:"profile,omitempty"`
 	Train                trainView      `json:"train"`
 	LLMProvider          string         `json:"llm_provider"`
+	LLMBaseURL           string         `json:"llm_base_url"`
 	LLMModel             string         `json:"llm_model,omitempty"`
+	LLMHasKey            bool           `json:"llm_has_key"`
 	WebUIHost            string         `json:"webui_host"`
 	WebUIPort            int            `json:"webui_port"`
 	App                  any            `json:"app,omitempty"` // 「一个软件」模式的伴随进程状态
@@ -96,7 +98,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Profile:              s.o.Pipeline.Profile(),
 		Train:                s.trainView(),
 		LLMProvider:          cfg.LLM.Provider,
+		LLMBaseURL:           cfg.LLM.BaseURL,
 		LLMModel:             cfg.LLM.Model,
+		LLMHasKey:            config.LLMKeyConfigured(cfg.LLM.APIKey),
 		WebUIHost:            cfg.WebUI.Host,
 		WebUIPort:            cfg.WebUI.Port,
 		App:                  appStatus(s.o.AppStatus),
@@ -160,7 +164,7 @@ func configViewOf(cfg *config.Config, cfgPath string) configView {
 			Provider:        cfg.LLM.Provider,
 			BaseURL:         cfg.LLM.BaseURL,
 			Model:           cfg.LLM.Model,
-			HasKey:          cfg.LLM.APIKey != "",
+			HasKey:          config.LLMKeyConfigured(cfg.LLM.APIKey),
 			InterestProfile: cfg.LLM.InterestProfile,
 		},
 		Train:            cfg.Train,

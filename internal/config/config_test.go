@@ -140,4 +140,47 @@ func TestEnvOverridesAPIKey(t *testing.T) {
 	}
 }
 
+func TestLoadForSetupTreatsBlankLLMKeyAsMissing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	body := "rules:\n  group_allowlist: [\"1\"]\nsink:\n  group_id: \"2\"\n" +
+		"source:\n  access_token: {{SECRET_nrfctohz}}\n" +
+		"llm:\n  provider: openai_compatible\n  base_url: https://api.example.com/v1\n  api_key: \"   \"\n  model: test-model\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, missing, err := LoadForSetup(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(missing) == 0 {
+		t.Fatal("空白 API Key 必须报告为未配置")
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("空白 API Key 不得通过正式配置校验")
+	}
+}
+
+func TestLoadForSetupTreatsMixedGroupPlaceholdersAsMissing(t *testing.T) {
+	for _, groups := range []string{
+		`["100200300","REPLACE_WITH_GROUP_ID"]`,
+		`["100200300","   "]`,
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		body := "rules:\n  group_allowlist: " + groups + "\n" +
+			"sink:\n  group_id: \"100200301\"\n" +
+			"source:\n  access_token: {{SECRET_nrfctohz}}\n" +
+			"llm:\n  provider: off\n"
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, missing, err := LoadForSetup(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(missing) != 1 || missing[0] != "rules.group_allowlist：要监控哪些群" {
+			t.Fatalf("混合占位符或空白群号必须报白名单缺失：%q", missing)
+		}
+	}
+}
+
 func strPtr(s string) *string { return &s }
