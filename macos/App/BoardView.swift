@@ -412,14 +412,13 @@ private struct CardRow: View {
     /// 没有判定信息时不渲染这一行，不占地方；模型拿不准时显式说明。
     @ViewBuilder
     private var judgementLine: some View {
-        let hasJudgement = !(card.category ?? "").isEmpty || !(card.reason ?? "").isEmpty
-        if hasJudgement {
+        if card.hasVisibleJudgement {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text("判定：\(LaneText.name(card.lane))")
                         .font(.caption2.weight(.medium))
-                    if !(card.category ?? "").isEmpty {
-                        Text(card.category!)
+                    if let category = card.category, !category.isEmpty {
+                        Text(category)
                             .font(.caption2)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)

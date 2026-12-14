@@ -67,4 +67,20 @@ final class CardJudgementTests: XCTestCase {
         XCTAssertTrue(card.uncertain, "uncertain 必须解出来，UI 才能提示「模型拿不准」")
         XCTAssertEqual(card.confidence, 0.4, accuracy: 0.001)
     }
+
+    /// uncertain=true 但模型没给 category/reason 时，提示绝不能被整行吞掉。
+    func testUncertainAloneStillHasVisibleJudgement() throws {
+        let json = """
+        {"cards":[{"seq":4,"text":"边界消息","lane":"defer","state":"suggested","importance":2,
+          "uncertain":true,"confidence":0.4}],
+         "lane_counts":{}}
+        """
+        let resp = try JSONDecoder().decode(CardsResponse.self, from: Data(json.utf8))
+        let card = try XCTUnwrap(resp.cards.first)
+
+        XCTAssertTrue(card.uncertain)
+        XCTAssertNil(card.category)
+        XCTAssertNil(card.reason)
+        XCTAssertTrue(card.hasVisibleJudgement)
+    }
 }

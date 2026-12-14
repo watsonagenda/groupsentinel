@@ -109,6 +109,13 @@ struct SettingsView: View {
             HStack {
                 Button("保存设置") { Task { await save() } }
                 Spacer()
+                Button("返回看板") {
+                    NotificationCenter.default.post(
+                        name: .qunshaoSelectTab,
+                        object: nil,
+                        userInfo: ["tab": AppTab.board.rawValue]
+                    )
+                }
                 if let cfg {
                     Text("面板 \(cfg.webUIHost):\(cfg.webUIPort) ｜ 模型 \(cfg.llm.provider)")
                         .font(.caption2)

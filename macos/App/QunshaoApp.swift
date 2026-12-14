@@ -9,29 +9,122 @@ import QunshaoEngine
 struct QunshaoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = EngineViewModel()
+    @State private var activeTab: AppTab? = .board
 
     var body: some Scene {
         WindowGroup("群哨（预览）") {
-            TabView {
+            TabView(selection: $activeTab) {
                 BoardView(model: model)
                     .tabItem { Label("看板", systemImage: "rectangle.split.3x1") }
+                    .tag(AppTab.board)
                 TrainingView(model: model)
                     .tabItem { Label("训练", systemImage: "graduationcap") }
+                    .tag(AppTab.training)
                 AnalysisView(model: model)
                     .tabItem { Label("分析", systemImage: "wand.and.stars") }
+                    .tag(AppTab.analysis)
                 RulesView(model: model)
                     .tabItem { Label("机制", systemImage: "text.badge.checkmark") }
+                    .tag(AppTab.rules)
                 AssistantView(model: model)
                     .tabItem { Label("助理", systemImage: "bubble.left.and.text.bubble.right") }
+                    .tag(AppTab.assistant)
                 SettingsView(model: model)
                     .tabItem { Label("设置", systemImage: "gearshape") }
+                    .tag(AppTab.settings)
                 ContentView(model: model)
                     .tabItem { Label("引擎", systemImage: "cpu") }
+                    .tag(AppTab.engine)
+            }
+            .tabViewStyle(.automatic)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                // 只在真的缺项时显示；status 请求失败时 ViewModel 给的是
+                // 「未知即未完成」的保守值，填齐后由下一次 status 刷新清除。
+                if let guidance = model.setupGuidance, !guidance.isComplete {
+                    SetupGuidanceBanner(
+                        guidance: guidance,
+                        configDirectory: model.configDirectory,
+                        onFillSettings: {
+                            NotificationCenter.default.post(
+                                name: .qunshaoSelectTab,
+                                object: nil,
+                                userInfo: ["tab": AppTab.settings.rawValue]
+                            )
+                        },
+                        onOpenConfig: openConfigDirectory
+                    )
+                }
             }
             .frame(minWidth: 720, minHeight: 440)
             .onAppear { model.startIfNeeded() }
+            .onReceive(NotificationCenter.default.publisher(for: .qunshaoSelectTab)) { note in
+                if let raw = note.userInfo?["tab"] as? String, let tab = AppTab(rawValue: raw) {
+                    activeTab = tab
+                }
+            }
         }
         .defaultSize(width: 860, height: 540)
+    }
+
+    private func openConfigDirectory(_ directory: String) {
+        guard !directory.isEmpty else { return }
+        var url = URL(fileURLWithPath: directory).appendingPathComponent("config.yaml")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            url = URL(fileURLWithPath: directory)
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+}
+
+enum AppTab: String, Hashable {
+    case board, training, analysis, rules, assistant, settings, engine
+}
+
+extension Notification.Name {
+    static let qunshaoSelectTab = Notification.Name("QunshaoSelectTab")
+}
+
+/// 「去填写」→ 切到设置页。用通知把选择请求送到持有 TabView 状态的场景层，
+/// 而不是把内部 Binding 塞进 Environment（macOS 上不可靠）。
+extension SetupGuidanceBanner {
+    static let selectSettingsNotification = Notification.Name("QunshaoSelectTab")
+}
+
+/// 未填齐必填配置时常驻；填齐后由 ViewModel 重新读取 status 自动消失。
+private struct SetupGuidanceBanner: View {
+    let guidance: SetupGuidance
+    let configDirectory: String
+    let onFillSettings: () -> Void
+    let onOpenConfig: (String) -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityLabel("配置未完成")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(guidance.title)
+                    .font(.headline)
+                Text(guidance.detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            Spacer(minLength: 8)
+            Button("打开配置", action: { onOpenConfig(configDirectory) })
+                .controlSize(.small)
+                .disabled(configDirectory.isEmpty)
+                .accessibilityLabel("在 Finder 中打开配置文件")
+            Button("去填写", action: onFillSettings)
+                .controlSize(.small)
+        }
+        // 注意：不要用 accessibilityElement(children: .combine) 把横幅合成一个元素，
+        // 那样两个按钮就不再是独立可点控件，真实用户也用不了。
+        .accessibilityElement(children: .contain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Color.orange.opacity(0.12))
     }
 }
 
@@ -77,6 +170,7 @@ final class EngineViewModel: ObservableObject {
     @Published private(set) var connected: Bool = false
     @Published private(set) var pending: Int = 0
     @Published private(set) var dryRun: Bool = true
+    @Published private(set) var setupGuidance: SetupGuidance?
     /// 引擎配置所在目录。握手时就记下，引擎退出后仍可用（查日志/重启都要用）。
     @Published private(set) var configDirectory: String = ""
     private var client: EngineClient?
@@ -148,6 +242,7 @@ final class EngineViewModel: ObservableObject {
             connected = status.sourceConnected
             pending = status.pending
             dryRun = status.dryRun
+            setupGuidance = SetupGuidance(status: status)
         } catch {
             lastError = error.localizedDescription
         }
@@ -161,6 +256,19 @@ final class EngineViewModel: ObservableObject {
     func getProfileText() async throws -> String {
         let status = try await getStatusResponse()
         return status.profile
+    }
+
+    func refreshSetupGuidance() async {
+        guard client != nil else { return }
+        do {
+            setupGuidance = SetupGuidance(status: try await getStatusResponse())
+            lastError = nil
+        } catch {
+            // status 请求失败时不能把「不知道」伪装成「配置已完整」。
+            if setupGuidance == nil {
+                setupGuidance = SetupGuidance(status: .placeholder)
+            }
+        }
     }
 
     private func getStatusResponse() async throws -> StatusResponse {

@@ -33,6 +33,10 @@ public struct StatusResponse: Decodable, Sendable {
 
     public struct TrainView: Decodable, Sendable {
         public let collected: Int
+
+        public init(collected: Int) {
+            self.collected = collected
+        }
     }
 
     enum CodingKeys: String, CodingKey {
@@ -78,10 +82,57 @@ public struct StatusResponse: Decodable, Sendable {
     }
 
     public static let empty = StatusResponse()
+
+    /// 仅供壳在 status 请求失败时保持「未知即未完成」的安全提示。
+    public static let placeholder = StatusResponse(
+        version: "",
+        sourceConnected: false,
+        dryRun: true,
+        sinkGroup: "REPLACE_WITH_SINK_GROUP",
+        groups: ["REPLACE_WITH_GROUP_ID"],
+        llmProvider: "off"
+    )
+
+    /// 供壳在 status 请求失败时保持「未知即未完成」的安全提示。
+    public init(
+        version: String,
+        uptimeSeconds: Int64 = 0,
+        sourceConnected: Bool,
+        dropped: Int64 = 0,
+        dryRun: Bool,
+        sinkGroup: String,
+        groups: [String],
+        counts: Counts = .empty,
+        pending: Int = 0,
+        llmProvider: String,
+        llmModel: String? = nil,
+        webUIHost: String = "127.0.0.1",
+        webUIPort: Int = 0,
+        train: TrainView = TrainView(collected: 0),
+        profile: String = "",
+        app: JSONValue? = nil
+    ) {
+        self.version = version
+        self.uptimeSeconds = uptimeSeconds
+        self.sourceConnected = sourceConnected
+        self.dropped = dropped
+        self.dryRun = dryRun
+        self.sinkGroup = sinkGroup
+        self.groups = groups
+        self.counts = counts
+        self.pending = pending
+        self.llmProvider = llmProvider
+        self.llmModel = llmModel
+        self.webUIHost = webUIHost
+        self.webUIPort = webUIPort
+        self.train = train
+        self.profile = profile
+        self.app = app
+    }
 }
 
 extension StatusResponse.Counts {
-    static let empty = StatusResponse.Counts(total: 0, immediate: 0, digest: 0, ignored: 0)
+    public static let empty = StatusResponse.Counts(total: 0, immediate: 0, digest: 0, ignored: 0)
 }
 
 // MARK: - /api/v1/cards
@@ -130,6 +181,15 @@ public struct Card: Decodable, Sendable, Identifiable {
     public let fragment: Bool
     public let verifyStatus: String?
     public let verifyNote: String?
+
+    /// 需求 §6 第 4 条：只要模型或人工留下过判定痕迹，界面就要显示这一行。
+    /// 不能只看 category/reason：模型可能返回 uncertain=true 但两个文本字段都为空。
+    public var hasVisibleJudgement: Bool {
+        let hasCategory = !(category ?? "").isEmpty
+        let hasReason = !(reason ?? "").isEmpty
+        let hasSource = !(verdictBy ?? "").isEmpty
+        return uncertain || hasCategory || hasReason || hasSource
+    }
 
     enum CodingKeys: String, CodingKey {
         case seq, text
