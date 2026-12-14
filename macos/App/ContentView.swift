@@ -29,7 +29,7 @@ struct ContentView: View {
                     row("引擎版本", model.engineVersion.isEmpty ? handshake.version : model.engineVersion)
                     row("协议端", model.connected ? "在线" : "离线")
                     row("待定", "\(model.pending) 条")
-                    row("配置目录", (handshake.configPath as NSString).deletingLastPathComponent)
+                    configDirectoryRow((handshake.configPath as NSString).deletingLastPathComponent)
                 }
             }
 
@@ -145,6 +145,42 @@ struct ContentView: View {
         return FileManager.default.fileExists(
             atPath: URL(fileURLWithPath: dir).appendingPathComponent(Self.engineLogName).path
         )
+    }
+
+    /// 配置目录那一行：路径可复制，并给一个「在 Finder 中打开」的按钮。
+    /// 首次启动引导拍板前，这是用户找到 config.yaml 的主要途径。
+    private func configDirectoryRow(_ dir: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("配置目录")
+                .foregroundStyle(.secondary)
+                .frame(width: 72, alignment: .leading)
+            Text(dir)
+                .textSelection(.enabled)
+            Spacer(minLength: 8)
+            Button {
+                openConfigDirectory(dir)
+            } label: {
+                Image(systemName: "folder")
+                    .font(.callout)
+            }
+            .buttonStyle(.borderless)
+            .help("在 Finder 中打开配置目录（config.yaml 在这里）")
+            // 图标按钮必须有无障碍标签：读屏对 SF Symbol 的描述不可靠
+            // （folder 会被读成「移动」），文字得自己说清。
+            .accessibilityLabel("在 Finder 中打开配置目录")
+            .disabled(dir.isEmpty)
+        }
+        .font(.callout)
+    }
+
+    /// 在 Finder 里定位并选中 config.yaml（若已生成），否则打开目录本身。
+    private func openConfigDirectory(_ dir: String) {
+        guard !dir.isEmpty else { return }
+        var url = URL(fileURLWithPath: dir).appendingPathComponent("config.yaml")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            url = URL(fileURLWithPath: dir) // 还没有 config.yaml 时打开目录
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     /// 引擎日志文件名（与引擎 stderr 落盘处的命名一致）。
