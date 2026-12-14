@@ -104,7 +104,9 @@ const AccessTokenPlaceholder = "REPLACE_WITH_ACCESS_TOKEN"
 // AccessTokenConfigured 区分"文件里有占位符"和"用户真的配置了令牌"。
 func AccessTokenConfigured(token string) bool {
 	token = strings.TrimSpace(token)
-	return token != "" && token != AccessTokenPlaceholder
+	// 大小写变体（replace_with_access_token）也当占位符：与白名单/目标群的
+	// REPLACE_ 前缀判断保持一致，否则同一个「没填完」会出现两种结论。
+	return token != "" && !strings.EqualFold(token, AccessTokenPlaceholder)
 }
 
 // LLMKeyConfigured 区分空白占位文本和真实模型密钥。
@@ -695,7 +697,7 @@ func validateLLMBaseURL(raw string) error {
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "" {
 		return errors.New("llm.base_url 必须是含 host 的 HTTP(S) 地址，且不能带 userinfo、query 或 fragment")
 	}
 	switch strings.ToLower(u.Scheme) {

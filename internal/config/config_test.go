@@ -183,4 +183,39 @@ func TestLoadForSetupTreatsMixedGroupPlaceholdersAsMissing(t *testing.T) {
 	}
 }
 
+// 占位符的大小写变体也必须算「没填完」：白名单与目标群走 REPLACE_ 前缀判断，
+// 令牌这里若只做精确匹配，同一份配置会得出两种结论。
+func TestLoadForSetupTreatsAccessTokenPlaceholderVariantsAsMissing(t *testing.T) {
+	for _, token := range []string{
+		"REPLACE_WITH_ACCESS_TOKEN",
+		"replace_with_access_token",
+		"Replace_With_Access_Token",
+		"",
+		"   ",
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		body := "rules:\n  group_allowlist: [\"100200300\"]\n" +
+			"sink:\n  group_id: \"100200301\"\n" +
+			"source:\n  access_token: \"" + token + "\"\n" +
+			"llm:\n  provider: off\n"
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, missing, err := LoadForSetup(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "source.access_token：协议端访问令牌"
+		found := false
+		for _, m := range missing {
+			if m == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("令牌 %q 必须报告为未配置，实际缺失列表：%q", token, missing)
+		}
+	}
+}
+
 func strPtr(s string) *string { return &s }

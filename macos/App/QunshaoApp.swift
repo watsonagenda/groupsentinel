@@ -326,6 +326,9 @@ final class EngineViewModel: ObservableObject {
             lastError = nil
         } catch {
             lastError = error.localizedDescription
+            // status 拉不到时不能静默：没有 setupGuidance 看板横幅根本不渲染。
+            // 只在一次都没拿到过时兜底，避免 15 秒轮询把已有横幅打成占位态。
+            setupGuidance = SetupGuidance.recovering(from: setupGuidance)
         }
     }
 
@@ -341,19 +344,6 @@ final class EngineViewModel: ObservableObject {
     func getProfileText() async throws -> String {
         let status = try await getStatusResponse()
         return status.profile
-    }
-
-    func refreshSetupGuidance() async {
-        guard client != nil else { return }
-        do {
-            setupGuidance = SetupGuidance(status: try await getStatusResponse())
-            lastError = nil
-        } catch {
-            // status 请求失败时不能把「不知道」伪装成「配置已完整」。
-            if setupGuidance == nil {
-                setupGuidance = SetupGuidance(status: .placeholder)
-            }
-        }
     }
 
     private func getStatusResponse() async throws -> StatusResponse {

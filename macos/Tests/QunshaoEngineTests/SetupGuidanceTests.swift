@@ -174,4 +174,29 @@ final class SetupGuidanceTests: XCTestCase {
         ))
         XCTAssertEqual(invalidURL.missing, [.llm])
     }
+
+    // 界面按 setupGuidance == nil 决定要不要渲染横幅。握手成功但 status 一直失败时，
+    // 兜底必须给出一份「未完成」，否则用户看到的是一个安静的空看板。
+    func testRecoveringFromNilStatusYieldsIncompleteGuidance() {
+        let recovered = SetupGuidance.recovering(from: nil)
+
+        XCTAssertFalse(recovered.isComplete)
+        XCTAssertEqual(recovered.missing, [.accessToken, .allowGroups, .llm, .sinkGroup])
+    }
+
+    // 轮询是每 15 秒一次的：已经拿到过真实 status 就不能被兜底打回占位态，
+    // 否则用户已经填好的项会被误报成缺失。
+    func testRecoveringKeepsPreviouslyKnownGuidance() {
+        let complete = SetupGuidance(status: status(
+            sinkGroup: "100200300",
+            groups: ["100200301"],
+            sourceHasAccessToken: true,
+            llmProvider: "openai_compatible",
+            llmBaseURL: "http://127.0.0.1:3425/v1",
+            llmModel: "magpie-local",
+            llmHasKey: true
+        ))
+
+        XCTAssertEqual(SetupGuidance.recovering(from: complete), complete)
+    }
 }

@@ -52,6 +52,9 @@ public struct SetupWizardDraft: Equatable, Sendable {
         allowGroupsText = groups.joined(separator: ", ")
         sinkGroup = Self.isTemplatePlaceholder(sink) ? "" : sink
         dryRun = status.dryRun
+        // 向导只负责把模型服务接通，没有「关闭模型」这个开关，
+        // 所以这里必须是 openai_compatible；不能原样预填 status.llmProvider，
+        // 否则 provider=off 时第 3 屏会永远卡住，用户连白名单都改不了。
         llmProvider = "openai_compatible"
         llmBaseURL = configuredBaseURL.isEmpty ? Self.defaultLLMBaseURL : configuredBaseURL
         llmModel = configuredModel
