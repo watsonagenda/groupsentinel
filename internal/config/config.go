@@ -10,6 +10,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -96,6 +97,14 @@ type Source struct {
 	Host        string `yaml:"host"`
 	Port        int    `yaml:"port"`
 	AccessToken string `yaml:"access_token"`
+}
+
+const AccessTokenPlaceholder = "REPLACE_WITH_ACCESS_TOKEN"
+
+// AccessTokenConfigured 区分"文件里有占位符"和"用户真的配置了令牌"。
+func AccessTokenConfigured(token string) bool {
+	token = strings.TrimSpace(token)
+	return token != "" && token != AccessTokenPlaceholder
 }
 
 type Rules struct {
@@ -239,6 +248,7 @@ type Overrides struct {
 	Rules  *RulesOverride  `yaml:"rules,omitempty"`
 	LLM    *LLMOverride    `yaml:"llm,omitempty"`
 	Sink   *SinkOverride   `yaml:"sink,omitempty"`
+	Source *SourceOverride `yaml:"source,omitempty"`
 	Train  *TrainOverride  `yaml:"train,omitempty"`
 	WebUI  *WebUIOverride  `yaml:"webui,omitempty"`
 	Digest *DigestOverride `yaml:"digest,omitempty"`
@@ -269,6 +279,10 @@ type SinkOverride struct {
 	DryRun     *bool   `yaml:"dry_run,omitempty"` // 指针！缺键绝不等于 false
 	MaxPerHour *int    `yaml:"max_per_hour,omitempty"`
 	DailyCap   *int    `yaml:"daily_cap,omitempty"`
+}
+
+type SourceOverride struct {
+	AccessToken *string `yaml:"access_token,omitempty"`
 }
 
 type TrainOverride struct {
@@ -354,6 +368,9 @@ func (o *Overrides) applyTo(c *Config) {
 		if s.DailyCap != nil {
 			c.Sink.DailyCap = *s.DailyCap
 		}
+	}
+	if src := o.Source; src != nil && src.AccessToken != nil {
+		c.Source.AccessToken = *src.AccessToken
 	}
 	if t := o.Train; t != nil {
 		if t.TargetCount != nil {
@@ -441,6 +458,9 @@ func (c *Config) missingForSetup() []string {
 	}
 	if c.Sink.GroupID == "" || strings.HasPrefix(c.Sink.GroupID, "REPLACE_") {
 		out = append(out, "sink.group_id：唯一的目标群")
+	}
+	if !AccessTokenConfigured(c.Source.AccessToken) {
+		out = append(out, "source.access_token：协议端访问令牌")
 	}
 	if c.LLM.Provider != "off" && (c.LLM.BaseURL == "" || c.LLM.APIKey == "" || c.LLM.Model == "") {
 		out = append(out, "llm：分类模型配置（base_url / api_key / model）")
@@ -583,6 +603,9 @@ func (c *Config) Validate() error {
 	if c.Sink.GroupID == "" {
 		return errors.New("sink.group_id 不能为空：必须指定唯一的目标接收群")
 	}
+	if err := validateLLMBaseURL(c.LLM.BaseURL); err != nil {
+		return err
+	}
 	if c.LLM.Provider != "off" {
 		if c.LLM.BaseURL == "" || c.LLM.APIKey == "" || c.LLM.Model == "" {
 			return errors.New("llm.base_url / api_key / model 未配置（或把 provider 设为 off）")
@@ -640,6 +663,24 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("verify.link_check.daily_cap 应在 1–2000 次之间（当前 %d）", c.Verify.LinkCheck.DailyCap)
 		}
 	}
+	}
+	return nil
+}
+
+func validateLLMBaseURL(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil ||
+		u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("llm.base_url 必须是含 host 的 HTTP(S) 地址，且不能带 userinfo、query 或 fragment")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+	default:
+		return errors.New("llm.base_url 只支持 HTTP(S)")
 	}
 	return nil
 }
@@ -709,8 +750,21 @@ func SaveOverrides(cfgPath string, ov *Overrides) (*Config, error) {
 		return nil, err
 	}
 	body := append([]byte("# 由群哨 WebUI 生成：这里的值覆盖 config.yaml 中的同名配置，删除本文件即全部恢复。\n"), out...)
-	tmp := OverridesPathFor(cfgPath) + ".tmp"
-	if err := os.WriteFile(tmp, body, 0o600); err != nil {
+	tmpFile, err := os.CreateTemp(filepath.Dir(cfgPath), ".config.overrides-*.tmp")
+	if err != nil {
+		return nil, err
+	}
+	tmp := tmpFile.Name()
+	defer os.Remove(tmp)
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		return nil, err
+	}
+	if _, err := tmpFile.Write(body); err != nil {
+		_ = tmpFile.Close()
+		return nil, err
+	}
+	if err := tmpFile.Close(); err != nil {
 		return nil, err
 	}
 	if err := os.Rename(tmp, OverridesPathFor(cfgPath)); err != nil {

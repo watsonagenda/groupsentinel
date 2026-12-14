@@ -14,6 +14,9 @@
   "max_per_hour": 20,
   "overrides_path": "/qunshao-test/config.overrides.yaml",
   "sink_group": "target-group",
+  "source_has_access_token": false,
+  "source_host": "",
+  "source_port": 0,
   "train": {
     "max_count": 0,
     "min_confirmed": 0,

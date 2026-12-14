@@ -233,3 +233,21 @@ func TestConfigViewExposesSecretPresenceButNotValues(t *testing.T) {
 		t.Fatalf("应只暴露模型密钥是否已配置：%s", text)
 	}
 }
+
+func TestConfigViewDoesNotTreatTemplateTokenAsConfigured(t *testing.T) {
+	cfg := &config.Config{Source: config.Source{AccessToken: config.AccessTokenPlaceholder}}
+	if configViewOf(cfg, "/tmp/config.yaml").SourceHasAccessToken {
+		t.Fatal("模板占位令牌不能显示为已配置")
+	}
+}
+
+func TestConfigPostRejectsTemplateSourceToken(t *testing.T) {
+	s, path := newConfigAPIServer(t)
+	rec := postConfigBody(t, s, `{"source_access_token":"REPLACE_WITH_ACCESS_TOKEN"}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("模板占位令牌应拒绝：%d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(config.OverridesPathFor(path)); !os.IsNotExist(err) {
+		t.Fatalf("拒绝请求不得写入覆盖层：%v", err)
+	}
+}
