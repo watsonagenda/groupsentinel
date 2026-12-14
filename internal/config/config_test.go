@@ -143,7 +143,7 @@ func TestEnvOverridesAPIKey(t *testing.T) {
 func TestLoadForSetupTreatsBlankLLMKeyAsMissing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	body := "rules:\n  group_allowlist: [\"1\"]\nsink:\n  group_id: \"2\"\n" +
-		"source:\n  access_token: {{SECRET_nrfctohz}}\n" +
+		"source:\n  access_token: \"{{SECRET_nrfctohz}}\"\n" +
 		"llm:\n  provider: openai_compatible\n  base_url: https://api.example.com/v1\n  api_key: \"   \"\n  model: test-model\n"
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestLoadForSetupTreatsMixedGroupPlaceholdersAsMissing(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.yaml")
 		body := "rules:\n  group_allowlist: " + groups + "\n" +
 			"sink:\n  group_id: \"100200301\"\n" +
-			"source:\n  access_token: {{SECRET_nrfctohz}}\n" +
+			"source:\n  access_token: \"{{SECRET_nrfctohz}}\"\n" +
 			"llm:\n  provider: off\n"
 		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
