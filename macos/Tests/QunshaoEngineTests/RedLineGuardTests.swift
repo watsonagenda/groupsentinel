@@ -93,13 +93,13 @@ final class RedLineGuardTests: XCTestCase {
     private static let engineSources = ["Engine/EngineClient.swift",
                                         "Engine/EngineProcess.swift"]
 
-    /// macOS 源码目录。`#filePath` 形如 `<repo>/macos/Tests/QunshaoEngineTests/<file>`，
-    /// 连续四次 deletingLastPathComponent 后就是 `<repo>/macos`，源码在其中的 Engine/ 下。
-    /// 与 EndpointPathTests 同一套推导，不写死本机绝对路径。
+    /// macOS 源码目录。`#filePath` 形如 `<repo>/macos/Tests/QunshaoEngineTests/<file>`：
+    /// 四次 deletingLastPathComponent 后得到 `<repo>`（EndpointPathTests 用同一套
+    /// 推导拿 internal/），再拼 macos 才是源码目录。源码在其中的 Engine/ 下。
     private static var macosRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<4 { url = url.deletingLastPathComponent() }
+        return url.appendingPathComponent("macos")
     }
 
     private static func readSource(_ relative: String) -> String {
