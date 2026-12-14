@@ -55,7 +55,7 @@ final class EndpointPathTests: XCTestCase {
     }
 
     private func requireRegistered(_ path: String, _ method: String,
-                                   file: StaticString = #file, line: UInt = #line) {
+                                   file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(registeredMethodsByRoute[path]?.contains(method) == true,
                       "\(method) \(path) 未按该 HTTP 方法注册：客户端会拿到 404，UI 可能把它显示成空状态",
                       file: file, line: line)

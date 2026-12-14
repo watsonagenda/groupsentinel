@@ -37,7 +37,7 @@ final class SetupGuidanceTests: XCTestCase {
 
         XCTAssertFalse(guidance.isComplete)
         XCTAssertEqual(guidance.missing, [.accessToken, .allowGroups, .sinkGroup, .llm])
-        XCTAssertEqual(guidance.detail, "还缺：协议端访问令牌、模型服务、监控群白名单、唯一目标群")
+        XCTAssertEqual(guidance.detail, "还缺：协议端访问令牌、监控群白名单、模型服务、唯一目标群")
     }
 
     func testFilledStatusHasNoBanner() {
