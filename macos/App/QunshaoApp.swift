@@ -121,6 +121,9 @@ final class EngineViewModel: ObservableObject {
                     }
                     self.client = try? EngineClient.from(handshake: handshake)
                     self.state = .running(handshake)
+                    // 各视图的首次加载可能跑在 client 就绪之前（那时请求发不出去），
+                    // 这里统一通知它们重新加载。
+                    NotificationCenter.default.post(name: .qunshaoEngineReady, object: nil)
                     Task { await self.refreshStatus() }
                 }
             }, onExit: { [weak self] code in

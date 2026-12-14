@@ -107,3 +107,11 @@ struct ContentView: View {
 private extension Notification.Name {
     static let qunshaoDataChanged = Notification.Name("QunshaoDataChanged")
 }
+
+
+/// 引擎握手完成、`EngineClient` 已就绪时发出。
+/// 看板等视图的 `.task` 可能在引擎就绪前就跑完了，那时 client 还是 nil，
+/// 请求根本发不出去；靠这个通知让它们重新加载，而不是让用户手点重试。
+extension Notification.Name {
+    static let qunshaoEngineReady = Notification.Name("QunshaoEngineReady")
+}

@@ -53,6 +53,9 @@ struct AnalysisView: View {
             }
         }
         .task { await load(initial: true) }
+        .onReceive(NotificationCenter.default.publisher(for: .qunshaoEngineReady)) { _ in
+            Task { await load(initial: false) }
+        }
         .task(id: pollToken) { await pollIfNeeded() }
         .confirmationDialog("采纳这次分析？", isPresented: $confirmAccept, titleVisibility: .visible) {
             Button("采纳所选规则并保存画像") { Task { await accept() } }

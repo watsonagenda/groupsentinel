@@ -62,6 +62,9 @@ struct TrainingView: View {
             }
         }
         .task { await load(initial: true) }
+        .onReceive(NotificationCenter.default.publisher(for: .qunshaoEngineReady)) { _ in
+            Task { await load(initial: false) }
+        }
         .task(id: pollToken) {
             await pollIfNeeded()
         }

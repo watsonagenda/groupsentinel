@@ -118,6 +118,9 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .task { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: .qunshaoEngineReady)) { _ in
+            Task { await load() }
+        }
         .alert(item: $confirmRequest) { req in
             Alert(
                 title: Text("这个操作会改变群哨的行为"),

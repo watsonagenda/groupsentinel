@@ -56,6 +56,9 @@ struct RulesView: View {
             }
         }
         .task { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: .qunshaoEngineReady)) { _ in
+            Task { await load() }
+        }
         .alert(item: $ruleToDelete) { rule in
             Alert(
                 title: Text("删除这条规则？"),

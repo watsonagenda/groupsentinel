@@ -50,7 +50,11 @@ struct BoardView: View {
             header
             Divider()
             if board.cards.isEmpty && !loading {
+                if let lastError {
+                    errorState(lastError)
+                } else {
                 emptyState
+                }
             } else {
                 lanes
             }
@@ -73,6 +77,10 @@ struct BoardView: View {
             footer
         }
         .task(id: scopeHours) { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: .qunshaoEngineReady)) { _ in
+            // 引擎就绪前 client 还是 nil，请求发不出去；就绪后重新拉一次。
+            Task { await load() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .qunshaoDataChanged)) { _ in
             Task { await load() }
         }
@@ -150,6 +158,26 @@ struct BoardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// 取数失败必须显式报错：404 之类的失败不能伪装成「没有卡片」。
+    /// 服务端错误原文照搬，不自行解释。
+    private func errorState(_ message: String) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.title3)
+                .foregroundStyle(.orange)
+            Text("看板没能取到数据")
+                .font(.headline)
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+            Button("重试") { Task { await load() } }
+                .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private var footer: some View {
         HStack(spacing: 16) {
             if let stats {
@@ -177,6 +205,7 @@ struct BoardView: View {
         do {
             let cards = try await model.getCards(hours: scopeHours)
             board = BoardModel.make(cards)
+            lastError = nil
             await loadStats()
             digest = try? await model.getDigestPreview(hours: scopeHours)
             groups = (try? await model.getGroups())?.groups ?? []

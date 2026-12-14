@@ -97,12 +97,8 @@ public final class EngineClient: @unchecked Sendable {
 
     public func getCards(lane: Lane? = nil, sessionID: String? = nil,
                          hours: Int? = nil, limit: Int? = nil) async throws -> CardsResponse {
-        var q: [URLQueryItem] = []
-        if let lane { q.append(.init(name: "lane", value: lane.rawValue)) }
-        if let sessionID { q.append(.init(name: "session_id", value: sessionID)) }
-        if let hours { q.append(.init(name: "hours", value: String(hours))) }
-        if let limit { q.append(.init(name: "limit", value: String(limit))) }
-        return try await get("/api/v1/cards", query: q)
+        let url = cardsURL(lane: lane, sessionID: sessionID, hours: hours, limit: limit)
+        return try await get(url: url)
     }
 
     public func getGroups() async throws -> GroupsResponse {
@@ -333,9 +329,72 @@ public final class EngineClient: @unchecked Sendable {
         return comps?.url ?? base.appendingPathComponent(path)
     }
 
+    // MARK: - 端点路径（单一真相）
+
+    /// 看板卡片：引擎注册的是 `/api/v1/messages`。
+    /// 这里曾经写成 `/api/v1/cards`，导致看板永远 404，而 `BoardView` 的空状态
+    /// 会把 404 伪装成「这个范围里没有卡片」——所以路径必须有测试钉住。
+    public static let cardsPath = "/api/v1/messages"
+
+    /// 本客户端会请求的读路径（GET）。测试用它逐一比对引擎路由表。
+    public var allReadPaths: [(method: String, path: String)] {
+        [
+            ("GET", "/api/v1/status"),
+            ("GET", Self.cardsPath),
+            ("GET", "/api/v1/groups"),
+            ("GET", "/api/v1/digest/preview"),
+            ("GET", "/api/v1/config"),
+            ("GET", "/api/v1/reviews/stats"),
+            ("GET", "/api/v1/profile"),
+        ]
+    }
+
+    /// 本客户端会请求的写路径（GET 之外的动词）。测试同样逐一比对。
+    public var allWritePaths: [(method: String, path: String)] {
+        [
+            ("POST", "/api/v1/reviews"),
+            ("POST", "/api/v1/reviews/batch"),
+            ("POST", "/api/v1/reviews/confirm-auto"),
+            ("PUT", "/api/v1/profile"),
+            ("DELETE", "/api/v1/profile"),
+            ("POST", "/api/v1/config"),
+            ("GET", "/api/v1/train"),
+            ("POST", "/api/v1/train/start"),
+            ("POST", "/api/v1/train/stop"),
+            ("POST", "/api/v1/train/abandon"),
+            ("GET", "/api/v1/analysis"),
+            ("POST", "/api/v1/analysis"),
+            ("POST", "/api/v1/analysis/{id}/accept"),
+            ("GET", "/api/v1/rules"),
+            ("POST", "/api/v1/rules"),
+            ("PUT", "/api/v1/rules/{id}"),
+            ("DELETE", "/api/v1/rules/{id}"),
+            ("POST", "/api/v1/rules/replay"),
+            ("POST", "/api/v1/assistant/draft"),
+        ]
+    }
+
+    /// 取卡 URL（供测试与内部共用）。
+    public func cardsURL(lane: Lane? = nil, sessionID: String? = nil,
+                         hours: Int? = nil, limit: Int? = nil) -> URL {
+        var q: [URLQueryItem] = []
+        if let lane { q.append(.init(name: "lane", value: lane.rawValue)) }
+        if let sessionID { q.append(.init(name: "session_id", value: sessionID)) }
+        if let hours { q.append(.init(name: "hours", value: String(hours))) }
+        if let limit { q.append(.init(name: "limit", value: String(limit))) }
+        return Self.endpointURL(panelURL: baseURL, path: Self.cardsPath, query: q)
+    }
+
     private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [],
                                    timeout: TimeInterval = EngineClient.defaultTimeout) async throws -> T {
         let url = Self.endpointURL(panelURL: baseURL, path: path, query: query)
+        return try await get(url: url)
+    }
+
+    /// 直接吃一个已拼好的 URL（看板取卡等需要带多组查询参数时用）。
+    /// 与按 path 的版本共用同一条发送链路：401 重读令牌重试一次、超时、错误映射。
+    private func get<T: Decodable>(url: URL,
+                                   timeout: TimeInterval = EngineClient.defaultTimeout) async throws -> T {
         do {
             let data = try await rawSend(url: url, method: "GET", body: nil)
             return try JSONDecoder().decode(T.self, from: data)
