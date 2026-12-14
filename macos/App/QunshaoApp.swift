@@ -77,6 +77,8 @@ final class EngineViewModel: ObservableObject {
     @Published private(set) var connected: Bool = false
     @Published private(set) var pending: Int = 0
     @Published private(set) var dryRun: Bool = true
+    /// 引擎配置所在目录。握手时就记下，引擎退出后仍可用（查日志/重启都要用）。
+    @Published private(set) var configDirectory: String = ""
     private var client: EngineClient?
     private var started = false
 
@@ -120,6 +122,7 @@ final class EngineViewModel: ObservableObject {
                         return
                     }
                     self.client = try? EngineClient.from(handshake: handshake)
+                    self.configDirectory = (handshake.configPath as NSString).deletingLastPathComponent
                     self.state = .running(handshake)
                     // 各视图的首次加载可能跑在 client 就绪之前（那时请求发不出去），
                     // 这里统一通知它们重新加载。

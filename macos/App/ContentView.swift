@@ -41,13 +41,10 @@ struct ContentView: View {
             }
 
             if case .exited(let code) = model.state {
-                Text("引擎已退出（退出码 \(code)）")
-                    .foregroundStyle(.red)
+                exitNotice(for: EngineExit.info(code: code))
             }
             if case .failed(let message) = model.state {
-                Text("引擎已退出：\(message)")
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
+                exitNotice(for: EngineExit.info(message: message))
             }
 
             Spacer()
@@ -101,6 +98,70 @@ struct ContentView: View {
                 .textSelection(.enabled)
         }
         .font(.callout)
+    }
+
+    /// 引擎退出 / 启动失败的醒目提示。
+    /// 光写「退出码 N」对用户没用，要说清发生了什么、后果、下一步。
+    private func exitNotice(for info: EngineExitInfo) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                Text(info.title)
+                    .font(.headline)
+                    .foregroundStyle(.red)
+                Spacer()
+            }
+            Text(info.detail)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            if !info.actions.isEmpty {
+                HStack(spacing: 8) {
+                    if info.actions.contains(.restart) {
+                        Button("重启引擎") { model.restart() }
+                            .controlSize(.small)
+                    }
+                    if info.actions.contains(.openLog) {
+                        Button("查看引擎日志") { openEngineLog() }
+                            .controlSize(.small)
+                            .disabled(!engineLogExists)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.red.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// 在 Finder 里定位引擎日志，用户能直接拖给 Claude/Codex 看。
+    /// 引擎日志是否已生成。没生成时不给「查看日志」入口（点了没用）。
+    private var engineLogExists: Bool {
+        let dir = model.configDirectory
+        if dir.isEmpty { return false }
+        return FileManager.default.fileExists(
+            atPath: URL(fileURLWithPath: dir).appendingPathComponent(Self.engineLogName).path
+        )
+    }
+
+    /// 引擎日志文件名（与引擎 stderr 落盘处的命名一致）。
+    private static let engineLogName = "app-console.log"
+
+    /// 在 Finder 里定位引擎日志，用户能直接拖给 Claude/Codex 看。
+    /// 引擎退出后 state 不再是 running，所以用握手时缓存的配置目录。
+    private func openEngineLog() {
+        let dir = model.configDirectory
+        if dir.isEmpty { return }
+        var url = URL(fileURLWithPath: dir).appendingPathComponent(Self.engineLogName)
+        // 日志还没生成（引擎从未成功启动）时，改为打开配置目录本身，
+        // 免得 activateFileViewerSelecting 拿到不存在的路径后什么都不做。
+        if !FileManager.default.fileExists(atPath: url.path) {
+            url = URL(fileURLWithPath: dir)
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 }
 
