@@ -39,7 +39,7 @@ final class RedLineGuardTests: XCTestCase {
     /// 字样，就是在绕过引擎自己收消息——那会让白名单与私聊丢弃失效。
     func testEngineLayerNeverTalksToOneBotDirectly() throws {
         for file in Self.engineSources {
-            let src = Self.read(file)
+            let src = Self.readSource(file)
             XCTAssertFalse(src.isEmpty, "读不到 \(file)")
             for forbidden in ["ws://", "wss://", "onebot", "OneBot"] {
                 XCTAssertFalse(src.contains(forbidden),
@@ -52,7 +52,8 @@ final class RedLineGuardTests: XCTestCase {
     /// 群与卡片必须由服务端按白名单过滤后给出，本地读文件等于复制一份过滤逻辑。
     func testEngineLayerNeverReadsEngineDataFiles() throws {
         for file in Self.engineSources {
-            let src = Self.read(file)
+            let src = Self.readSource(file)
+            XCTAssertFalse(src.isEmpty, "读不到 \(file)")
             for forbidden in ["verdicts.ndjson", "messages.ndjson", "app_state.json",
                               "rules.json"] {
                 XCTAssertFalse(src.contains(forbidden),
@@ -101,8 +102,8 @@ final class RedLineGuardTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent()
     }
 
-    private func read(_ relative: String) -> String {
-        (try? String(contentsOf: Self.macosRoot.appendingPathComponent(relative),
+    private static func readSource(_ relative: String) -> String {
+        (try? String(contentsOf: macosRoot.appendingPathComponent(relative),
                      encoding: .utf8)) ?? ""
     }
 
