@@ -299,16 +299,7 @@ public final class EngineClient: @unchecked Sendable {
     }
 
     private func urlFor(path: String) throws -> URL {
-        let base = baseURL.absoluteString
-        let joined = base.hasSuffix("/")
-            ? base + trimmedPath(path)
-            : base + "/" + trimmedPath(path)
-        guard let url = URL(string: joined) else { throw EngineClientError.badResponse }
-        return url
-    }
-
-    private func trimmedPath(_ path: String) -> String {
-        path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        Self.endpointURL(panelURL: baseURL, path: path)
     }
 
     private func decodeAck<T: Decodable>(_ data: Data, as: T.Type) throws -> T {
@@ -316,11 +307,35 @@ public final class EngineClient: @unchecked Sendable {
         catch { throw EngineClientError.badResponse }
     }
 
+    /// 拼一个面板端点 URL。
+    ///
+    /// 握手里的 `panel_url` 总是带尾斜杠（引擎 `PanelURL()` 拼死一个 `/`）。
+    /// 直接 `appendingPathComponent` 会得到 `//api/v1/...`，Go 的
+    /// `http.ServeMux` 把它当待清理路径回 301，URLSession 跟随重定向后
+    /// 表现为 401。所以先把 base 的尾斜杠去掉再拼，保证路径只有一个斜杠。
+    public static func endpointURL(panelURL: URL, path: String,
+                                   query: [URLQueryItem] = []) -> URL {
+        // 1) 规范化 base：去掉尾斜杠。URL.path 只读，经 URLComponents 改写。
+        //    `path = ""` 是关键：留 "/" 会让 `appendingPathComponent` 拼出
+        //    `//api/v1/...`，Go 的 ServeMux 回 301，表现为 401。
+        //    只删尾斜杠本身，子路径前缀（反向代理场景）原样保留。
+        var baseComps = URLComponents(url: panelURL, resolvingAgainstBaseURL: false)
+        var p = baseComps?.path ?? ""
+        while p.hasSuffix("/") { p.removeLast() }
+        baseComps?.path = p
+        let base = baseComps?.url ?? panelURL
+
+        // 2) 在已规范化的 base 上拼端点路径，再挂查询参数。
+        var comps = URLComponents(url: base.appendingPathComponent(path),
+                                  resolvingAgainstBaseURL: false)
+        if !query.isEmpty { comps?.queryItems = query }
+
+        return comps?.url ?? base.appendingPathComponent(path)
+    }
+
     private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [],
                                    timeout: TimeInterval = EngineClient.defaultTimeout) async throws -> T {
-        var comps = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)
-        if !query.isEmpty { comps?.queryItems = query }
-        guard let url = comps?.url else { throw EngineClientError.badResponse }
+        let url = Self.endpointURL(panelURL: baseURL, path: path, query: query)
         do {
             let data = try await rawSend(url: url, method: "GET", body: nil)
             return try JSONDecoder().decode(T.self, from: data)
