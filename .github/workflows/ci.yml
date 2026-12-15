@@ -75,10 +75,10 @@ jobs:
           set -euo pipefail
           chmod +x macos/scripts/package_app.sh
           macos/scripts/package_app.sh
-          test -s "macos/dist/qunshao-macos-arm64/群哨.app/Contents/Resources/AppIcon.icns" || { echo "AppIcon.icns 缺失或为空" >&2; exit 1; }
-          test "$(plutil -extract CFBundleIconFile raw -o - "macos/dist/qunshao-macos-arm64/群哨.app/Contents/Info.plist")" = "AppIcon" || { echo "CFBundleIconFile 不是 AppIcon" >&2; exit 1; }
-          test "$(plutil -extract LSMinimumSystemVersion raw -o - "macos/dist/qunshao-macos-arm64/群哨.app/Contents/Info.plist")" = "15.0" || { echo "LSMinimumSystemVersion 不是 15.0" >&2; exit 1; }
-          unzip -Z1 macos/dist/qunshao-macos-arm64.zip | LC_ALL=C grep -q "AppIcon.icns" || { echo "zip 里缺少 AppIcon.icns" >&2; unzip -Z1 macos/dist/qunshao-macos-arm64.zip | tail -20 >&2; exit 1; }
+          test -s "macos/dist/群哨（预览）.app/Contents/Resources/AppIcon.icns" || { echo "AppIcon.icns 缺失或为空" >&2; exit 1; }
+          test "$(plutil -extract CFBundleIconFile raw -o - "macos/dist/群哨（预览）.app/Contents/Info.plist")" = "AppIcon" || { echo "CFBundleIconFile 不是 AppIcon" >&2; exit 1; }
+          test "$(plutil -extract LSMinimumSystemVersion raw -o - "macos/dist/群哨（预览）.app/Contents/Info.plist")" = "15.0" || { echo "LSMinimumSystemVersion 不是 15.0" >&2; exit 1; }
+          unzip -Z1 macos/dist/qunshao-macos-preview-arm64.zip | LC_ALL=C grep -q "AppIcon.icns" || { echo "zip 里缺少 AppIcon.icns" >&2; unzip -Z1 macos/dist/qunshao-macos-preview-arm64.zip | tail -20 >&2; exit 1; }
           ls -la macos/dist
       - name: zero-residue-smoke
         run: |
