@@ -72,6 +72,10 @@ struct SetupWizardView: View {
                 }
             }
             .formStyle(.grouped)
+            // 保存面板覆盖后，底层表单仍在视觉树中；同步移出 AX 树并停止命中，
+            // 避免读屏或自动化操作到被遮住的控件。
+            .accessibilityHidden(savedAck != nil)
+            .allowsHitTesting(savedAck == nil)
             .alert(item: $confirmation) { item in
                 Alert(
                     title: Text("这个操作会改变群哨的行为"),
@@ -209,11 +213,13 @@ struct SetupWizardView: View {
                     Button("稍后手动重启") {
                         onComplete(ack)
                     }
+                    .accessibilityIdentifier("setupWizard.restartLater")
                     Button("立即重启") {
                         model.restart()
                         onComplete(ack)
                     }
                     .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("setupWizard.restartNow")
                 }
             }
             .padding(32)
