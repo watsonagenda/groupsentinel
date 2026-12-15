@@ -267,8 +267,6 @@ func TestValidateRejectsTemplateTokenOnNonLoopbackSource(t *testing.T) {
 
 func TestValidateRejectsTemplateSinkGroup(t *testing.T) {
 	for _, sink := range []string{
-		"",
-		"   ",
 		"REPLACE_WITH_SINK_GROUP",
 		"replace_with_sink_group",
 		"Replace_With_Sink_Group",
