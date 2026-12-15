@@ -113,6 +113,11 @@ func IsAccessTokenPlaceholder(token string) bool {
 	return strings.EqualFold(strings.TrimSpace(token), AccessTokenPlaceholder)
 }
 
+// IsTemplateGroupID 暴露模板/空群号判定，供运行时按红线强制演练。
+func IsTemplateGroupID(id string) bool {
+	return isTemplateGroupID(id)
+}
+
 // AccessTokenConfigured 区分"文件里有占位符"和"用户真的配置了令牌"。
 func AccessTokenConfigured(token string) bool {
 	// 占位符大小写变体也当占位符：与白名单/目标群的 REPLACE_ 前缀判断

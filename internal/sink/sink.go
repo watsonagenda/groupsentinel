@@ -22,6 +22,9 @@ type Sender interface {
 type Sink struct {
 	GroupID    string
 	DryRun     bool
+	// GuardTemplateSink 会同时拦住演练关闭与模板目标群，防止运行期热切换后
+	// 占位群号进入真实外发路径。这是独立闸门，不依赖启动时的 DryRun 布尔值。
+	GuardTemplateSink bool
 	MaxPerHour int
 	DailyCap   int
 	Sender     Sender
@@ -37,7 +40,7 @@ type Sink struct {
 func (s *Sink) dryRun() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.DryRun
+	return s.DryRun || s.GuardTemplateSink
 }
 
 // DryRunEnabled 报告当前是否演练模式。

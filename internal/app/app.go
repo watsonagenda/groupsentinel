@@ -403,12 +403,13 @@ func runCtx(base context.Context, cfgPath string, opt runOpts) error {
 	}
 
 	sk := &sink.Sink{
-		GroupID:    cfg.Sink.GroupID,
-		DryRun:     cfg.Sink.DryRun,
-		MaxPerHour: cfg.Sink.MaxPerHour,
-		DailyCap:   cfg.Sink.DailyCap,
-		Sender:     server,
-		Log:        log.Printf,
+		GroupID:           cfg.Sink.GroupID,
+		DryRun:            cfg.Sink.DryRun,
+		GuardTemplateSink: config.IsTemplateGroupID(cfg.Sink.GroupID),
+		MaxPerHour:        cfg.Sink.MaxPerHour,
+		DailyCap:          cfg.Sink.DailyCap,
+		Sender:            server,
+		Log:               log.Printf,
 	}
 
 	pl := pipeline.New(cfg, st, engine, classifier, sk)

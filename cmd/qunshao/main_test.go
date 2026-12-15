@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,6 +24,10 @@ func TestInitTemplateLoads(t *testing.T) {
 	}
 	if !cfg.Sink.DryRun {
 		t.Fatal("模板应默认演练模式")
+	}
+	missing := cfg.MissingForSetup()
+	if !slices.Contains(missing, "sink.group_id：唯一的目标群") {
+		t.Fatal("模板目标群占位符必须按未配置处理")
 	}
 	if len(cfg.Rules.GroupAllowlist) != 1 || cfg.Rules.GroupAllowlist[0] != "REPLACE_WITH_GROUP_ID" {
 		t.Fatalf("模板应带占位群号：%v", cfg.Rules.GroupAllowlist)
