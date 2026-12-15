@@ -503,10 +503,10 @@ qunshao app 这个「总管」本身约 15MB、CPU 接近 0；模型代理约 50
 go mod tidy && go build ./... && go vet ./... && go test ./... -race -count=1
 ```
 
-- Go 1.25；默认构建依赖只有 `gorilla/websocket` 与 `yaml.v3`；macOS 桌面版额外用 `webview_go`（CGO + 系统 WebKit，打 `-tags gui`，只能在 macOS 上构建）；前端是原生 JS，`go:embed` 打进二进制。
-- Intel 芯片 Mac 的包可以从源码构建：`GOOS=darwin GOARCH=amd64 go build -o qunshao ./cmd/qunshao`。桌面版（窗口）目前只发布 Apple 芯片包；Intel Mac 想自己出窗口版，需要在 Intel Mac 上以 `CGO_ENABLED=1 go build -tags gui ./cmd/qunshao` 构建，再用 `packaging/macos/build_gui_app.sh` 打包。
+- Go 1.25；构建依赖只有 `gorilla/websocket` 与 `yaml.v3`；前端是原生 JS，`go:embed` 打进二进制。
+- macOS 原生界面在 `macos/` 下，只依赖系统 Swift/SwiftUI；在 macOS runner 或 Mac 上执行 `swift test && swift build -c release`，再用 `macos/scripts/package_app.sh` 打包。
 - 仓库里的 `.devcontainer/` 让你直接在 Codespaces 里开发，本机零安装。
-- CI（GitHub Actions）跑构建、vet、JS 语法检查和带 race 的测试，另在 macOS runner 上验证桌面版构建与打包；打 `v*` 标签自动产出 linux / darwin-arm64 / windows 二进制、macOS 桌面版 `qunshao-macos-arm64.zip`（由 `packaging/macos/build_gui_app.sh` 生成，内含 ad-hoc 签名的「群哨.app」），并附上命令行壳 `build_app.sh`。
+- CI（GitHub Actions）跑构建、vet、JS 语法检查和带 race 的测试，另在 macOS runner 上验证 Swift 测试、原生应用打包与零残留冒烟；打 `v*` 标签自动产出 linux / darwin-arm64 / windows 二进制、macOS 原生应用 `qunshao-macos-arm64.zip`（由 `macos/scripts/package_app.sh` 生成，内含 ad-hoc 签名的「群哨.app」），并附上命令行壳 `build_app.sh`。
 - **不要在 GitHub 虚拟机里长期跑服务**：Actions 是 CI/CD 用途，长期驻留违反使用条款；协议端需要稳定的登录态，数据中心 IP 对 QQ 侧也是异常信号。正确分工：代码和测试在云端 CI 跑，服务跑在你自己常开的机器或廉价 VPS 上。
 
 </details>
