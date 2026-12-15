@@ -38,11 +38,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$SWIFT_BIN" "$APP/Contents/MacOS/Qunshao"
 cp "$ENGINE_BIN" "$APP/Contents/Resources/qunshao-engine"
 chmod +x "$APP/Contents/MacOS/Qunshao" "$APP/Contents/Resources/qunshao-engine"
-"$MAKE_ICNS" "$ICON_PNG" "$APP/Contents/Resources/AppIcon.icns"
-[ -s "$APP/Contents/Resources/AppIcon.icns" ] || {
-	echo "应用图标资源缺失：$APP/Contents/Resources/AppIcon.icns" >&2
+if ! "$MAKE_ICNS" "$ICON_PNG" "$APP/Contents/Resources/AppIcon.icns"; then
+	echo "应用图标生成失败：请检查 $ICON_PNG 是否存在且为 1024x1024" >&2
 	exit 1
-}
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
