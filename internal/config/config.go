@@ -474,6 +474,7 @@ func load(path string, setup bool) (*Config, []string, error) {
 	ov.applyTo(cfg)
 	cfg.applyDefaults()
 	applyEnv(cfg)
+	cfg.forceTemplateSinkSafety()
 	if setup {
 		if err := validateLLMBaseURL(cfg.LLM.BaseURL); err != nil {
 			return nil, nil, err
@@ -504,6 +505,14 @@ func (c *Config) missingForSetup() []string {
 		out = append(out, "llm：分类模型配置（base_url / api_key / model）")
 	}
 	return out
+}
+
+// forceTemplateSinkSafety 把模板目标群钉在演练模式。闸门必须跟配置走，
+// 否则普通 run / webui 首配模式里显式写出的 dry_run:false 可能在装配前漏掉。
+func (c *Config) forceTemplateSinkSafety() {
+	if isTemplateGroupID(c.Sink.GroupID) {
+		c.Sink.DryRun = true
+	}
 }
 
 // applyEnv 用环境变量注入密钥（优先于文件，避免密钥落盘）。
@@ -635,6 +644,7 @@ func (c *Config) applyDefaults() {
 }
 
 func (c *Config) Validate() error {
+	c.forceTemplateSinkSafety()
 	allowlistValid := len(c.Rules.GroupAllowlist) > 0
 	for _, group := range c.Rules.GroupAllowlist {
 		if isTemplateGroupID(group) {

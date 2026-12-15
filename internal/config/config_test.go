@@ -282,6 +282,49 @@ func TestValidateRejectsTemplateSinkGroup(t *testing.T) {
 	}
 }
 
+// 审查要求闸门跟配置走：模板目标群在进入正式校验时必须先回到演练，
+// 否则普通 run / webui 首配模式里显式写出的 dry_run:false 可能先被装配。
+func TestValidateForcesTemplateSinkDryRun(t *testing.T) {
+	cfg := &Config{
+		Rules:  Rules{GroupAllowlist: []string{"100200300"}},
+		Sink:   Sink{GroupID: "REPLACE_WITH_SINK_GROUP", DryRun: false},
+		Source: Source{Host: "127.0.0.1"},
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("模板目标群不得通过正式校验")
+	}
+	if !cfg.Sink.DryRun {
+		t.Fatal("模板目标群经过校验边界必须强制回到演练模式")
+	}
+}
+
+func TestLoadForSetupForcesTemplateSinkDryRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	body := "rules:\n  group_allowlist: [\"100200300\"]\n" +
+		"sink:\n  group_id: \"REPLACE_WITH_SINK_GROUP\"\n  dry_run: false\n" +
+		"source:\n  access_token: \"{{SECRET_nrfctohz}}\"\n" +
+		"llm:\n  provider: off\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, missing, err := LoadForSetup(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Sink.DryRun {
+		t.Fatal("首配加载模板目标群时必须强制回到演练模式")
+	}
+	found := false
+	for _, m := range missing {
+		if m == "sink.group_id：唯一的目标群" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("模板目标群必须报告为未配置，实际缺失列表：%q", missing)
+	}
+}
+
 func TestValidateRejectsTemplateGroupPlaceholders(t *testing.T) {
 	cfg := &Config{
 		Rules:  Rules{GroupAllowlist: []string{"100200300", "replace_with_group_id"}},
