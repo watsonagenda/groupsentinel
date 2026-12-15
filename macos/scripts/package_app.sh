@@ -73,6 +73,6 @@ PLIST
 # ad-hoc 签名：未购开发者证书也能本地运行。
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
 
-rm -f "$ZIP"
-ditto -c -k --keepParent "$APP" "$ZIP"
-echo "已生成：$ZIP"
+	rm -f "$ZIP_PATH"
+	ditto -c -k --keepParent "$APP" "$ZIP_PATH"
+	echo "已生成：$ZIP_PATH"
