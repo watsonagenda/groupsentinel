@@ -80,8 +80,7 @@ jobs:
           test -s "macos/dist/群哨.app/Contents/Resources/AppIcon.icns"
           test "$(plutil -extract CFBundleIdentifier raw -o - "macos/dist/群哨.app/Contents/Info.plist")" = "com.watsonagenda.qunshao"
           test "$(plutil -extract CFBundleShortVersionString raw -o - "macos/dist/群哨.app/Contents/Info.plist")" = "${GITHUB_REF_NAME#v}"
-          unzip -Z1 macos/dist/qunshao-macos-arm64.zip | LC_ALL=C grep -q "AppIcon.icns"
-          mv macos/dist/qunshao-macos-arm64.zip dist/
+          unzip -Z1 dist/qunshao-macos-arm64.zip | LC_ALL=C grep -q "AppIcon.icns"
           ls -la macos/dist dist
       - uses: actions/upload-artifact@v4
         with:
