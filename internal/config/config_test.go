@@ -284,4 +284,15 @@ func TestValidateRejectsTemplateSinkGroup(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsTemplateGroupPlaceholders(t *testing.T) {
+	cfg := &Config{
+		Rules:  Rules{GroupAllowlist: []string{"100200300", "replace_with_group_id"}},
+		Sink:   Sink{GroupID: "100200301", DryRun: true},
+		Source: Source{Host: "127.0.0.1"},
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("白名单中的模板占位符不得通过正式校验")
+	}
+}
+
 func strPtr(s string) *string { return &s }
