@@ -1,0 +1,246 @@
+import AppKit
+import SwiftUI
+import QunshaoEngine
+
+/// 首次启动向导：白名单 → 目标群/演练 → 模型 → 协议端令牌。
+/// 校验提示来自纯状态机；保存结果由服务端裁决。
+struct SetupWizardView: View {
+    @ObservedObject var model: EngineViewModel
+    @Binding var draft: SetupWizardDraft
+    let configDirectory: String
+    let onLater: () -> Void
+    let onComplete: (ConfigSaveAck) -> Void
+
+    @State private var isSaving = false
+    @State private var errorText: String?
+    @State private var savedAck: ConfigSaveAck?
+    @State private var confirmSinkChange = false
+    @State private var confirmDisableDryRun = false
+    @State private var confirmation: WizardConfirmation?
+
+    private struct WizardConfirmation: Identifiable {
+        let id = UUID()
+        let message: String
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            Form {
+                Section {
+                    wizardBody
+                } header: {
+                    Text(stepTitle)
+                } footer: {
+                    if let message = draft.validationMessage(for: draft.step) {
+                        Label(message, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text(stepHint)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if let errorText {
+                    Section {
+                        Label(errorText, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                    }
+                }
+
+                Section {
+                    HStack {
+                        if draft.step != .allowGroups {
+                            Button("上一步") { previousStep() }
+                        }
+                        Spacer()
+                        Button("稍后配置") { onLater() }
+                            .disabled(isSaving)
+                        if draft.step == .sourceAccessToken {
+                            Button("保存配置") { Task { await save() } }
+                                .disabled(isSaving || !draft.isReadyToSave)
+                        } else {
+                            Button("下一步") { nextStep() }
+                                .disabled(!draft.canAdvance(from: draft.step) || isSaving)
+                        }
+                    }
+                } footer: {
+                    Text("配置会保存到 config.overrides.yaml，重启引擎后生效。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+            // 保存面板覆盖后，底层表单仍在视觉树中；同步移出 AX 树并停止命中，
+            // 避免读屏或自动化操作到被遮住的控件。
+            .accessibilityHidden(savedAck != nil)
+            .allowsHitTesting(savedAck == nil)
+            .alert(item: $confirmation) { item in
+                Alert(
+                    title: Text("这个操作会改变群哨的行为"),
+                    message: Text(item.message),
+                    primaryButton: .default(Text("确认")) {
+                        Task { await save() }
+                    },
+                    secondaryButton: .cancel {
+                        confirmSinkChange = false
+                        confirmDisableDryRun = false
+                    }
+                )
+            }
+            .overlay {
+                if let savedAck {
+                    savedPanel(savedAck)
+                }
+            }
+        }
+        .frame(width: 620, height: 500)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ProgressView(value: Double(draft.step.rawValue + 1), total: Double(SetupWizardDraft.Step.allCases.count))
+            HStack {
+                Text("首次启动配置").font(.title2.weight(.semibold))
+                Spacer()
+                Text("第 \(draft.step.rawValue + 1) 屏，共 4 屏")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 20)
+    }
+
+    @ViewBuilder
+    private var wizardBody: some View {
+        switch draft.step {
+        case .allowGroups:
+            TextField("群号，逗号或换行分隔", text: $draft.allowGroupsText, axis: .vertical)
+                .lineLimit(1...4)
+            Text("只监控这里列出的群；白名单外的群在任何层级都不会进入系统。")
+        case .sinkAndDryRun:
+            TextField("只允许转发到这个群", text: $draft.sinkGroup)
+            Toggle("先保持演练模式（推荐）", isOn: $draft.dryRun)
+            Text("演练模式下判定只记录，不真正发到目标群。确认流程正常后再关闭演练。")
+        case .llm:
+            LabeledContent("服务类型", value: "OpenAI 兼容")
+            TextField("Base URL，例如 http://127.0.0.1:3425/v1", text: $draft.llmBaseURL)
+            SecureField("API Key", text: $draft.llmAPIKey)
+            TextField("模型名称", text: $draft.llmModel)
+            Text("消息正文会发送到你配置的模型服务；如果模型在云端，就会离开本机。")
+        case .sourceAccessToken:
+            SecureField("协议端访问令牌", text: $draft.sourceAccessToken)
+            Text("这个令牌必须与协议端配置一致，用于引擎接收群消息。")
+            LabeledContent("协议端连接", value: model.connected ? "当前在线" : "保存并重启后检查")
+            Button("查看当前连接状态") {
+                Task { await model.refreshStatus() }
+            }
+            if !configDirectory.isEmpty {
+                Button("在 Finder 中查看配置文件") { openConfigFile() }
+            }
+        }
+    }
+
+    private var stepTitle: String {
+        switch draft.step {
+        case .allowGroups: return "第 1 步 · 监控群白名单"
+        case .sinkAndDryRun: return "第 2 步 · 唯一目标群与演练"
+        case .llm: return "第 3 步 · 模型服务"
+        case .sourceAccessToken: return "第 4 步 · 协议端令牌"
+        }
+    }
+
+    private var stepHint: String {
+        switch draft.step {
+        case .allowGroups: return "群号是 4–12 位数字。"
+        case .sinkAndDryRun: return "目标群也必须是 4–12 位数字。"
+        case .llm: return "本机模型可填写 127.0.0.1 地址。"
+        case .sourceAccessToken: return "令牌长度为 8–256 个非空白字符。"
+        }
+    }
+
+    private func save() async {
+        isSaving = true
+        defer { isSaving = false }
+        do {
+            var request = draft.buildRequest()
+            if confirmSinkChange { request.confirmSinkChange = true }
+            if confirmDisableDryRun { request.confirmDisableDryRun = true }
+            let ack = try await model.postConfig(request)
+            errorText = nil
+            confirmSinkChange = false
+            confirmDisableDryRun = false
+            savedAck = ack
+            draft.clearSecrets()
+        } catch let error as EngineClientError {
+            if case .needsConfirmation(let code, let message) = error {
+                switch code {
+                case .confirmSinkChange: confirmSinkChange = true
+                case .confirmDisableDryRun: confirmDisableDryRun = true
+                }
+                confirmation = WizardConfirmation(message: message)
+            } else {
+                errorText = error.localizedDescription
+            }
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    private func savedPanel(_ ack: ConfigSaveAck) -> some View {
+        ZStack {
+            Color(nsColor: .windowBackgroundColor)
+            VStack(spacing: 18) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 44))
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("配置已保存")
+                Text("配置已保存")
+                    .font(.title2.weight(.semibold))
+                if !ack.notice.isEmpty {
+                    Text(ack.notice)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                Text("新配置需要重启引擎后生效。现在重启会短暂断开协议端连接。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                HStack(spacing: 12) {
+                    Button("稍后手动重启") {
+                        onComplete(ack)
+                    }
+                    .accessibilityIdentifier("setupWizard.restartLater")
+                    Button("立即重启") {
+                        model.restart()
+                        onComplete(ack)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("setupWizard.restartNow")
+                }
+            }
+            .padding(32)
+            .frame(maxWidth: 440)
+        }
+    }
+
+    private func nextStep() {
+        _ = draft.advance()
+    }
+
+    private func previousStep() {
+        guard let previous = SetupWizardDraft.Step(rawValue: draft.step.rawValue - 1) else { return }
+        draft.step = previous
+    }
+
+    private func openConfigFile() {
+        var url = URL(fileURLWithPath: configDirectory).appendingPathComponent("config.yaml")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            url = URL(fileURLWithPath: configDirectory)
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+}

@@ -19,22 +19,25 @@ type trainView struct {
 }
 
 type statusResp struct {
-	Version         string         `json:"version"`
-	UptimeSeconds   int64          `json:"uptime_seconds"`
-	SourceConnected bool           `json:"source_connected"`
-	Dropped         int64          `json:"dropped"`
-	DryRun          bool           `json:"dry_run"`
-	SinkGroup       string         `json:"sink_group"`
-	Groups          []string       `json:"groups"`
-	Counts          map[string]int `json:"counts"`
-	Pending         int            `json:"pending"`
-	Profile         string         `json:"profile,omitempty"`
-	Train           trainView      `json:"train"`
-	LLMProvider     string         `json:"llm_provider"`
-	LLMModel        string         `json:"llm_model,omitempty"`
-	WebUIHost       string         `json:"webui_host"`
-	WebUIPort       int            `json:"webui_port"`
-	App             any            `json:"app,omitempty"` // 「一个软件」模式的伴随进程状态
+	Version              string         `json:"version"`
+	UptimeSeconds        int64          `json:"uptime_seconds"`
+	SourceConnected      bool           `json:"source_connected"`
+	SourceHasAccessToken bool           `json:"source_has_access_token"`
+	Dropped              int64          `json:"dropped"`
+	DryRun               bool           `json:"dry_run"`
+	SinkGroup            string         `json:"sink_group"`
+	Groups               []string       `json:"groups"`
+	Counts               map[string]int `json:"counts"`
+	Pending              int            `json:"pending"`
+	Profile              string         `json:"profile,omitempty"`
+	Train                trainView      `json:"train"`
+	LLMProvider          string         `json:"llm_provider"`
+	LLMBaseURL           string         `json:"llm_base_url"`
+	LLMModel             string         `json:"llm_model,omitempty"`
+	LLMHasKey            bool           `json:"llm_has_key"`
+	WebUIHost            string         `json:"webui_host"`
+	WebUIPort            int            `json:"webui_port"`
+	App                  any            `json:"app,omitempty"` // 「一个软件」模式的伴随进程状态
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -82,22 +85,25 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		dropped = s.o.Dropped()
 	}
 	writeJSON(w, http.StatusOK, statusResp{
-		Version:         s.o.Version,
-		UptimeSeconds:   int64(time.Since(s.o.StartedAt).Seconds()),
-		SourceConnected: connected,
-		Dropped:         dropped,
-		DryRun:          cfg.Sink.DryRun,
-		SinkGroup:       cfg.Sink.GroupID,
-		Groups:          cfg.Rules.GroupAllowlist,
-		Counts:          counts,
-		Pending:         pending,
-		Profile:         s.o.Pipeline.Profile(),
-		Train:           s.trainView(),
-		LLMProvider:     cfg.LLM.Provider,
-		LLMModel:        cfg.LLM.Model,
-		WebUIHost:       cfg.WebUI.Host,
-		WebUIPort:       cfg.WebUI.Port,
-		App:             appStatus(s.o.AppStatus),
+		Version:              s.o.Version,
+		UptimeSeconds:        int64(time.Since(s.o.StartedAt).Seconds()),
+		SourceConnected:      connected,
+		SourceHasAccessToken: config.AccessTokenConfigured(cfg.Source.AccessToken),
+		Dropped:              dropped,
+		DryRun:               cfg.Sink.DryRun,
+		SinkGroup:            cfg.Sink.GroupID,
+		Groups:               cfg.Rules.GroupAllowlist,
+		Counts:               counts,
+		Pending:              pending,
+		Profile:              s.o.Pipeline.Profile(),
+		Train:                s.trainView(),
+		LLMProvider:          cfg.LLM.Provider,
+		LLMBaseURL:           cfg.LLM.BaseURL,
+		LLMModel:             cfg.LLM.Model,
+		LLMHasKey:            config.LLMKeyConfigured(cfg.LLM.APIKey),
+		WebUIHost:            cfg.WebUI.Host,
+		WebUIPort:            cfg.WebUI.Port,
+		App:                  appStatus(s.o.AppStatus),
 	})
 }
 
@@ -120,17 +126,20 @@ func (s *Server) trainView() trainView {
 // ---------- 配置 ----------
 
 type configView struct {
-	AllowGroups     []string     `json:"allow_groups"`
-	SinkGroup       string       `json:"sink_group"`
-	DryRun          bool         `json:"dry_run"`
-	MaxPerHour      int          `json:"max_per_hour"`
-	DailyCap        int          `json:"daily_cap"`
-	LLM             llmView      `json:"llm"`
-	Train           config.Train `json:"train"`
-	WebUIHost       string       `json:"webui_host"`
-	WebUIPort       int          `json:"webui_port"`
-	WebUIAllowRemote bool        `json:"webui_allow_remote"`
-	OverridesPath   string       `json:"overrides_path"`
+	AllowGroups          []string     `json:"allow_groups"`
+	SinkGroup            string       `json:"sink_group"`
+	DryRun               bool         `json:"dry_run"`
+	MaxPerHour           int          `json:"max_per_hour"`
+	DailyCap             int          `json:"daily_cap"`
+	SourceHost           string       `json:"source_host"`
+	SourcePort           int          `json:"source_port"`
+	SourceHasAccessToken bool         `json:"source_has_access_token"`
+	LLM                  llmView      `json:"llm"`
+	Train                config.Train `json:"train"`
+	WebUIHost            string       `json:"webui_host"`
+	WebUIPort            int          `json:"webui_port"`
+	WebUIAllowRemote     bool         `json:"webui_allow_remote"`
+	OverridesPath        string       `json:"overrides_path"`
 }
 
 type llmView struct {
@@ -143,16 +152,19 @@ type llmView struct {
 
 func configViewOf(cfg *config.Config, cfgPath string) configView {
 	return configView{
-		AllowGroups: append([]string(nil), cfg.Rules.GroupAllowlist...),
-		SinkGroup:   cfg.Sink.GroupID,
-		DryRun:      cfg.Sink.DryRun,
-		MaxPerHour:  cfg.Sink.MaxPerHour,
-		DailyCap:    cfg.Sink.DailyCap,
+		AllowGroups:          append([]string(nil), cfg.Rules.GroupAllowlist...),
+		SinkGroup:            cfg.Sink.GroupID,
+		DryRun:               cfg.Sink.DryRun,
+		MaxPerHour:           cfg.Sink.MaxPerHour,
+		DailyCap:             cfg.Sink.DailyCap,
+		SourceHost:           cfg.Source.Host,
+		SourcePort:           cfg.Source.Port,
+		SourceHasAccessToken: config.AccessTokenConfigured(cfg.Source.AccessToken),
 		LLM: llmView{
 			Provider:        cfg.LLM.Provider,
 			BaseURL:         cfg.LLM.BaseURL,
 			Model:           cfg.LLM.Model,
-			HasKey:          cfg.LLM.APIKey != "",
+			HasKey:          config.LLMKeyConfigured(cfg.LLM.APIKey),
 			InterestProfile: cfg.LLM.InterestProfile,
 		},
 		Train:            cfg.Train,
@@ -179,6 +191,11 @@ type configPostReq struct {
 	TrainTargetHours     *int     `json:"train_target_hours"`
 	TrainMinConfirmed    *int     `json:"train_min_confirmed"`
 	TrainMaxCount        *int     `json:"train_max_count"`
+	SourceAccessToken    *string  `json:"source_access_token"`
+	LLMProvider          *string  `json:"llm_provider"`
+	LLMBaseURL           *string  `json:"llm_base_url"`
+	LLMAPIKey            *string  `json:"llm_api_key"`
+	LLMModel             *string  `json:"llm_model"`
 }
 
 func groupIDValid(id string) bool {
@@ -212,6 +229,20 @@ func ensureTrain(ov *config.Overrides) *config.TrainOverride {
 		ov.Train = &config.TrainOverride{}
 	}
 	return ov.Train
+}
+
+func ensureSource(ov *config.Overrides) *config.SourceOverride {
+	if ov.Source == nil {
+		ov.Source = &config.SourceOverride{}
+	}
+	return ov.Source
+}
+
+func ensureLLM(ov *config.Overrides) *config.LLMOverride {
+	if ov.LLM == nil {
+		ov.LLM = &config.LLMOverride{}
+	}
+	return ov.LLM
 }
 
 func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
@@ -293,18 +324,68 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 		}
 		ensureSink(ov).DailyCap = req.DailyCap
 	}
-	tr := ensureTrain(ov)
-	if req.TrainTargetCount != nil {
-		tr.TargetCount = req.TrainTargetCount
+
+	if req.SourceAccessToken != nil {
+		token := strings.TrimSpace(*req.SourceAccessToken)
+		if token != "" {
+			if config.IsAccessTokenPlaceholder(token) {
+				writeErr(w, http.StatusBadRequest, "协议端访问令牌仍是模板占位符，请替换为真实令牌")
+				return
+			}
+			if len(token) < 8 || len(token) > 256 || strings.ContainsAny(token, " \t\r\n") {
+				writeErr(w, http.StatusBadRequest, "协议端访问令牌需为 8–256 个非空白字符")
+				return
+			}
+			ensureSource(ov).AccessToken = &token
+		}
 	}
-	if req.TrainTargetHours != nil {
-		tr.TargetHours = req.TrainTargetHours
+
+	if req.LLMProvider != nil {
+		provider := strings.TrimSpace(*req.LLMProvider)
+		if provider != "off" && provider != "openai_compatible" {
+			writeErr(w, http.StatusBadRequest, "模型 provider 只能是 openai_compatible 或 off")
+			return
+		}
+		ensureLLM(ov).Provider = &provider
 	}
-	if req.TrainMinConfirmed != nil {
-		tr.MinConfirmed = req.TrainMinConfirmed
+	if req.LLMBaseURL != nil {
+		baseURL := strings.TrimSpace(*req.LLMBaseURL)
+		if baseURL == "" {
+			writeErr(w, http.StatusBadRequest, "模型 Base URL 不能为空")
+			return
+		}
+		ensureLLM(ov).BaseURL = &baseURL
 	}
-	if req.TrainMaxCount != nil {
-		tr.MaxCount = req.TrainMaxCount
+	if req.LLMAPIKey != nil {
+		apiKey := strings.TrimSpace(*req.LLMAPIKey)
+		if apiKey != "" {
+			ensureLLM(ov).APIKey = &apiKey
+		}
+	}
+	if req.LLMModel != nil {
+		model := strings.TrimSpace(*req.LLMModel)
+		if model == "" {
+			writeErr(w, http.StatusBadRequest, "模型名称不能为空")
+			return
+		}
+		ensureLLM(ov).Model = &model
+	}
+
+	if req.TrainTargetCount != nil || req.TrainTargetHours != nil ||
+		req.TrainMinConfirmed != nil || req.TrainMaxCount != nil {
+		tr := ensureTrain(ov)
+		if req.TrainTargetCount != nil {
+			tr.TargetCount = req.TrainTargetCount
+		}
+		if req.TrainTargetHours != nil {
+			tr.TargetHours = req.TrainTargetHours
+		}
+		if req.TrainMinConfirmed != nil {
+			tr.MinConfirmed = req.TrainMinConfirmed
+		}
+		if req.TrainMaxCount != nil {
+			tr.MaxCount = req.TrainMaxCount
+		}
 	}
 
 	merged, err := config.SaveOverrides(s.o.CfgPath, ov)

@@ -1,11 +1,11 @@
-// swift-tools-version:5.9
+// swift-tools-version:6.0
 import PackageDescription
 
 // 群哨 macOS 原生界面（SwiftUI 壳）。
 // 零第三方 Swift 包：只用系统框架（SwiftUI / AppKit / Foundation）。
 let package = Package(
     name: "Qunshao",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v15)],
     products: [
         .library(name: "QunshaoEngine", targets: ["QunshaoEngine"]),
         .executable(name: "Qunshao", targets: ["QunshaoApp"]),

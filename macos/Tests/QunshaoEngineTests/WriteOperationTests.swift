@@ -45,15 +45,34 @@ final class WriteOperationTests: XCTestCase {
     func testConfigSnapshotIncludesTrainAndOverridesPath() throws {
         let json = """
         {"allow_groups":["g1"],"sink_group":"g2","dry_run":true,
+         "source_host":"127.0.0.1","source_port":8091,
+         "source_has_access_token":true,
          "train":{"target_count":400,"target_hours":168,"max_count":0,"min_confirmed":30},
          "overrides_path":"/qunshao-test/config.overrides.yaml"}
         """
         let c = try decode(ConfigSnapshot.self, json)
+        XCTAssertEqual(c.sourceHost, "127.0.0.1")
+        XCTAssertEqual(c.sourcePort, 8091)
+        XCTAssertTrue(c.sourceHasAccessToken)
         XCTAssertEqual(c.train.targetCount, 400)
         XCTAssertEqual(c.train.targetHours, 168)
         XCTAssertEqual(c.train.maxCount, 0)
         XCTAssertEqual(c.train.minConfirmed, 30)
         XCTAssertEqual(c.overridesPath, "/qunshao-test/config.overrides.yaml")
+    }
+
+    func testConfigSnapshotDecodesLLMStatusWithoutExposingSecret() throws {
+        let json = """
+        {"llm":{"provider":"openai_compatible",
+                "base_url":"https://api.example.com/v1",
+                "model":"model-a","has_key":true,
+                "interest_profile":"private profile"}}
+        """
+        let c = try decode(ConfigSnapshot.self, json)
+        XCTAssertEqual(c.llm.provider, "openai_compatible")
+        XCTAssertEqual(c.llm.baseURL, "https://api.example.com/v1")
+        XCTAssertEqual(c.llm.model, "model-a")
+        XCTAssertTrue(c.llm.hasKey)
     }
 
     // MARK: - 二次确认（不许 UI 自己判断）
@@ -82,6 +101,25 @@ final class WriteOperationTests: XCTestCase {
         XCTAssertEqual(obj["confirm_disable_dry_run"] as? Bool, true)
         XCTAssertNil(obj["sink_group"], "没改的字段不应出现在请求体里")
         XCTAssertNil(obj["allow_groups"])
+    }
+
+    func testConfigPutRequestEncodesWizardSecretsAndLLMFields() throws {
+        var req = ConfigPutRequest()
+        req.allowGroups = ["100200300"]
+        req.sinkGroup = "100200301"
+        req.sourceAccessToken = "{{SECRET_qsmk7mwr}}"
+        req.llmProvider = "openai_compatible"
+        req.llmBaseURL = "http://127.0.0.1:3425/v1"
+        req.llmAPIKey = "{{SECRET_1efcyjkq}}"
+        req.llmModel = "magpie-local"
+
+        let data = try JSONEncoder().encode(req)
+        let obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        XCTAssertEqual(obj["source_access_token"] as? String, "{{SECRET_qsmk7mwr}}")
+        XCTAssertEqual(obj["llm_provider"] as? String, "openai_compatible")
+        XCTAssertEqual(obj["llm_base_url"] as? String, "http://127.0.0.1:3425/v1")
+        XCTAssertEqual(obj["llm_api_key"] as? String, "{{SECRET_1efcyjkq}}")
+        XCTAssertEqual(obj["llm_model"] as? String, "magpie-local")
     }
 
     func testLaneRawValuesMatchServer() {

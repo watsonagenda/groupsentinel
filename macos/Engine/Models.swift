@@ -10,6 +10,7 @@ public struct StatusResponse: Decodable, Sendable {
     public let version: String
     public let uptimeSeconds: Int64
     public let sourceConnected: Bool
+    public let sourceHasAccessToken: Bool
     public let dropped: Int64
     public let dryRun: Bool
     public let sinkGroup: String
@@ -17,7 +18,9 @@ public struct StatusResponse: Decodable, Sendable {
     public let counts: Counts
     public let pending: Int
     public let llmProvider: String
+    public let llmBaseURL: String
     public let llmModel: String?
+    public let llmHasKey: Bool
     public let webUIHost: String
     public let webUIPort: Int
     public let train: TrainView
@@ -43,11 +46,14 @@ public struct StatusResponse: Decodable, Sendable {
         case version
         case uptimeSeconds = "uptime_seconds"
         case sourceConnected = "source_connected"
+        case sourceHasAccessToken = "source_has_access_token"
         case dropped, dryRun = "dry_run"
         case sinkGroup = "sink_group"
         case groups, counts, pending
         case llmProvider = "llm_provider"
+        case llmBaseURL = "llm_base_url"
         case llmModel = "llm_model"
+        case llmHasKey = "llm_has_key"
         case webUIHost = "webui_host"
         case webUIPort = "webui_port"
         case train, profile, app
@@ -58,6 +64,7 @@ public struct StatusResponse: Decodable, Sendable {
         version = (try? c.decode(String.self, forKey: .version)) ?? ""
         uptimeSeconds = (try? c.decode(Int64.self, forKey: .uptimeSeconds)) ?? 0
         sourceConnected = (try? c.decode(Bool.self, forKey: .sourceConnected)) ?? false
+        sourceHasAccessToken = (try? c.decode(Bool.self, forKey: .sourceHasAccessToken)) ?? false
         dropped = (try? c.decode(Int64.self, forKey: .dropped)) ?? 0
         dryRun = (try? c.decode(Bool.self, forKey: .dryRun)) ?? true
         sinkGroup = (try? c.decode(String.self, forKey: .sinkGroup)) ?? ""
@@ -65,7 +72,9 @@ public struct StatusResponse: Decodable, Sendable {
         counts = (try? c.decode(Counts.self, forKey: .counts)) ?? Counts.empty
         pending = (try? c.decode(Int.self, forKey: .pending)) ?? 0
         llmProvider = (try? c.decode(String.self, forKey: .llmProvider)) ?? "off"
+        llmBaseURL = (try? c.decode(String.self, forKey: .llmBaseURL)) ?? ""
         llmModel = try? c.decodeIfPresent(String.self, forKey: .llmModel)
+        llmHasKey = (try? c.decode(Bool.self, forKey: .llmHasKey)) ?? false
         webUIHost = (try? c.decode(String.self, forKey: .webUIHost)) ?? "127.0.0.1"
         webUIPort = (try? c.decode(Int.self, forKey: .webUIPort)) ?? 0
         train = (try? c.decode(TrainView.self, forKey: .train)) ?? TrainView(collected: 0)
@@ -76,14 +85,16 @@ public struct StatusResponse: Decodable, Sendable {
     // 供测试构造空值。
     private init() {
         version = ""; uptimeSeconds = 0; sourceConnected = false; dropped = 0
+        sourceHasAccessToken = false
         dryRun = true; sinkGroup = ""; groups = []; counts = .empty; pending = 0
-        llmProvider = "off"; llmModel = nil; webUIHost = "127.0.0.1"
+        llmProvider = "off"; llmBaseURL = ""; llmModel = nil; llmHasKey = false
+        webUIHost = "127.0.0.1"
         webUIPort = 0; train = TrainView(collected: 0); profile = ""; app = nil
     }
 
     public static let empty = StatusResponse()
 
-    /// 仅供壳在 status 请求失败时保持「未知即未完成」的安全提示。
+    /// 仅供测试和调用方显式构造占位状态；不得用于把请求失败解释成首次启动。
     public static let placeholder = StatusResponse(
         version: "",
         sourceConnected: false,
@@ -93,11 +104,12 @@ public struct StatusResponse: Decodable, Sendable {
         llmProvider: "off"
     )
 
-    /// 供壳在 status 请求失败时保持「未知即未完成」的安全提示。
+    /// 常规成员初始化器；status 请求失败不得用它推断首次启动。
     public init(
         version: String,
         uptimeSeconds: Int64 = 0,
         sourceConnected: Bool,
+        sourceHasAccessToken: Bool = false,
         dropped: Int64 = 0,
         dryRun: Bool,
         sinkGroup: String,
@@ -105,7 +117,9 @@ public struct StatusResponse: Decodable, Sendable {
         counts: Counts = .empty,
         pending: Int = 0,
         llmProvider: String,
+        llmBaseURL: String = "",
         llmModel: String? = nil,
+        llmHasKey: Bool = false,
         webUIHost: String = "127.0.0.1",
         webUIPort: Int = 0,
         train: TrainView = TrainView(collected: 0),
@@ -115,6 +129,7 @@ public struct StatusResponse: Decodable, Sendable {
         self.version = version
         self.uptimeSeconds = uptimeSeconds
         self.sourceConnected = sourceConnected
+        self.sourceHasAccessToken = sourceHasAccessToken
         self.dropped = dropped
         self.dryRun = dryRun
         self.sinkGroup = sinkGroup
@@ -122,7 +137,9 @@ public struct StatusResponse: Decodable, Sendable {
         self.counts = counts
         self.pending = pending
         self.llmProvider = llmProvider
+        self.llmBaseURL = llmBaseURL
         self.llmModel = llmModel
+        self.llmHasKey = llmHasKey
         self.webUIHost = webUIHost
         self.webUIPort = webUIPort
         self.train = train
@@ -292,6 +309,9 @@ public struct ConfigSnapshot: Decodable, Sendable {
     public let dryRun: Bool
     public let maxPerHour: Int
     public let dailyCap: Int
+    public let sourceHost: String
+    public let sourcePort: Int
+    public let sourceHasAccessToken: Bool
     public let llm: LLMView
     public let train: TrainConfig
     public let webUIHost: String
@@ -335,6 +355,28 @@ public struct ConfigSnapshot: Decodable, Sendable {
         public let baseURL: String
         public let model: String
         public let hasKey: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case provider
+            case baseURL = "base_url"
+            case model
+            case hasKey = "has_key"
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            provider = (try? c.decode(String.self, forKey: .provider)) ?? "off"
+            baseURL = (try? c.decode(String.self, forKey: .baseURL)) ?? ""
+            model = (try? c.decode(String.self, forKey: .model)) ?? ""
+            hasKey = (try? c.decode(Bool.self, forKey: .hasKey)) ?? false
+        }
+
+        init(provider: String, baseURL: String, model: String, hasKey: Bool) {
+            self.provider = provider
+            self.baseURL = baseURL
+            self.model = model
+            self.hasKey = hasKey
+        }
     }
 
     enum CodingKeys: String, CodingKey {
@@ -343,6 +385,9 @@ public struct ConfigSnapshot: Decodable, Sendable {
         case dryRun = "dry_run"
         case maxPerHour = "max_per_hour"
         case dailyCap = "daily_cap"
+        case sourceHost = "source_host"
+        case sourcePort = "source_port"
+        case sourceHasAccessToken = "source_has_access_token"
         case llm
         case train
         case webUIHost = "webui_host"
@@ -358,6 +403,9 @@ public struct ConfigSnapshot: Decodable, Sendable {
         dryRun = (try? c.decode(Bool.self, forKey: .dryRun)) ?? true
         maxPerHour = (try? c.decode(Int.self, forKey: .maxPerHour)) ?? 0
         dailyCap = (try? c.decode(Int.self, forKey: .dailyCap)) ?? 0
+        sourceHost = (try? c.decode(String.self, forKey: .sourceHost)) ?? ""
+        sourcePort = (try? c.decode(Int.self, forKey: .sourcePort)) ?? 0
+        sourceHasAccessToken = (try? c.decode(Bool.self, forKey: .sourceHasAccessToken)) ?? false
         llm = (try? c.decode(LLMView.self, forKey: .llm)) ?? LLMView.empty
         train = (try? c.decode(TrainConfig.self, forKey: .train)) ?? ConfigSnapshot.emptyTrain
         webUIHost = (try? c.decode(String.self, forKey: .webUIHost)) ?? "127.0.0.1"
@@ -461,6 +509,11 @@ public struct ConfigPutRequest: Encodable, Sendable {
     public var trainTargetHours: Int?
     public var trainMinConfirmed: Int?
     public var trainMaxCount: Int?
+    public var sourceAccessToken: String?
+    public var llmProvider: String?
+    public var llmBaseURL: String?
+    public var llmAPIKey: String?
+    public var llmModel: String?
 
     public enum CodingKeys: String, CodingKey {
         case allowGroups = "allow_groups"
@@ -474,6 +527,11 @@ public struct ConfigPutRequest: Encodable, Sendable {
         case trainTargetHours = "train_target_hours"
         case trainMinConfirmed = "train_min_confirmed"
         case trainMaxCount = "train_max_count"
+        case sourceAccessToken = "source_access_token"
+        case llmProvider = "llm_provider"
+        case llmBaseURL = "llm_base_url"
+        case llmAPIKey = "llm_api_key"
+        case llmModel = "llm_model"
     }
 
     public init() {}

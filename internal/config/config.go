@@ -10,9 +10,11 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -92,10 +94,52 @@ type Account struct {
 	BotQQ    string `yaml:"bot_qq"`    // 协议端登录的小号，仅作记录
 }
 
+func isTemplateGroupID(id string) bool {
+	value := strings.TrimSpace(id)
+	return value == "" || strings.HasPrefix(strings.ToUpper(value), "REPLACE_")
+}
+
 type Source struct {
 	Host        string `yaml:"host"`
 	Port        int    `yaml:"port"`
 	AccessToken string `yaml:"access_token"`
+}
+
+const AccessTokenPlaceholder = "REPLACE_WITH_ACCESS_TOKEN"
+
+// IsAccessTokenPlaceholder 只判断一个输入是否仍是可预测的模板值；
+// 写入校验与状态展示必须共用它，避免「保存成功但显示未配置」。
+func IsAccessTokenPlaceholder(token string) bool {
+	return strings.EqualFold(strings.TrimSpace(token), AccessTokenPlaceholder)
+}
+
+// IsTemplateGroupID 暴露模板/空群号判定，供运行时按红线强制演练。
+func IsTemplateGroupID(id string) bool {
+	return isTemplateGroupID(id)
+}
+
+// AccessTokenConfigured 区分"文件里有占位符"和"用户真的配置了令牌"。
+func AccessTokenConfigured(token string) bool {
+	// 占位符大小写变体也当占位符：与白名单/目标群的 REPLACE_ 前缀判断
+	// 保持一致，否则同一个「没填完」会出现两种结论。
+	return strings.TrimSpace(token) != "" && !IsAccessTokenPlaceholder(token)
+}
+
+// LLMKeyConfigured 区分空白占位文本和真实模型密钥。
+func LLMKeyConfigured(key string) bool {
+	return strings.TrimSpace(key) != ""
+}
+
+func groupAllowlistNeedsSetup(groups []string) bool {
+	if len(groups) == 0 {
+		return true
+	}
+	for _, group := range groups {
+		if isTemplateGroupID(group) {
+			return true
+		}
+	}
+	return false
 }
 
 type Rules struct {
@@ -239,6 +283,7 @@ type Overrides struct {
 	Rules  *RulesOverride  `yaml:"rules,omitempty"`
 	LLM    *LLMOverride    `yaml:"llm,omitempty"`
 	Sink   *SinkOverride   `yaml:"sink,omitempty"`
+	Source *SourceOverride `yaml:"source,omitempty"`
 	Train  *TrainOverride  `yaml:"train,omitempty"`
 	WebUI  *WebUIOverride  `yaml:"webui,omitempty"`
 	Digest *DigestOverride `yaml:"digest,omitempty"`
@@ -269,6 +314,10 @@ type SinkOverride struct {
 	DryRun     *bool   `yaml:"dry_run,omitempty"` // 指针！缺键绝不等于 false
 	MaxPerHour *int    `yaml:"max_per_hour,omitempty"`
 	DailyCap   *int    `yaml:"daily_cap,omitempty"`
+}
+
+type SourceOverride struct {
+	AccessToken *string `yaml:"access_token,omitempty"`
 }
 
 type TrainOverride struct {
@@ -355,6 +404,9 @@ func (o *Overrides) applyTo(c *Config) {
 			c.Sink.DailyCap = *s.DailyCap
 		}
 	}
+	if src := o.Source; src != nil && src.AccessToken != nil {
+		c.Source.AccessToken = *src.AccessToken
+	}
 	if t := o.Train; t != nil {
 		if t.TargetCount != nil {
 			c.Train.TargetCount = *t.TargetCount
@@ -422,7 +474,11 @@ func load(path string, setup bool) (*Config, []string, error) {
 	ov.applyTo(cfg)
 	cfg.applyDefaults()
 	applyEnv(cfg)
+	cfg.forceTemplateSinkSafety()
 	if setup {
+		if err := validateLLMBaseURL(cfg.LLM.BaseURL); err != nil {
+			return nil, nil, err
+		}
 		return cfg, cfg.missingForSetup(), nil
 	}
 	if err := cfg.Validate(); err != nil {
@@ -436,16 +492,27 @@ func (c *Config) MissingForSetup() []string { return c.missingForSetup() }
 
 func (c *Config) missingForSetup() []string {
 	var out []string
-	if len(c.Rules.GroupAllowlist) == 0 || (len(c.Rules.GroupAllowlist) == 1 && strings.HasPrefix(c.Rules.GroupAllowlist[0], "REPLACE_")) {
+	if groupAllowlistNeedsSetup(c.Rules.GroupAllowlist) {
 		out = append(out, "rules.group_allowlist：要监控哪些群")
 	}
-	if c.Sink.GroupID == "" || strings.HasPrefix(c.Sink.GroupID, "REPLACE_") {
+	if c.Sink.GroupID == "" || isTemplateGroupID(c.Sink.GroupID) {
 		out = append(out, "sink.group_id：唯一的目标群")
 	}
-	if c.LLM.Provider != "off" && (c.LLM.BaseURL == "" || c.LLM.APIKey == "" || c.LLM.Model == "") {
+	if !AccessTokenConfigured(c.Source.AccessToken) {
+		out = append(out, "source.access_token：协议端访问令牌")
+	}
+	if c.LLM.Provider != "off" && (c.LLM.BaseURL == "" || !LLMKeyConfigured(c.LLM.APIKey) || c.LLM.Model == "") {
 		out = append(out, "llm：分类模型配置（base_url / api_key / model）")
 	}
 	return out
+}
+
+// forceTemplateSinkSafety 把模板目标群钉在演练模式。闸门必须跟配置走，
+// 否则普通 run / webui 首配模式里显式写出的 dry_run:false 可能在装配前漏掉。
+func (c *Config) forceTemplateSinkSafety() {
+	if isTemplateGroupID(c.Sink.GroupID) {
+		c.Sink.DryRun = true
+	}
 }
 
 // applyEnv 用环境变量注入密钥（优先于文件，避免密钥落盘）。
@@ -577,14 +644,25 @@ func (c *Config) applyDefaults() {
 }
 
 func (c *Config) Validate() error {
-	if len(c.Rules.GroupAllowlist) == 0 {
+	c.forceTemplateSinkSafety()
+	allowlistValid := len(c.Rules.GroupAllowlist) > 0
+	for _, group := range c.Rules.GroupAllowlist {
+		if isTemplateGroupID(group) {
+			allowlistValid = false
+			break
+		}
+	}
+	if !allowlistValid {
 		return errors.New("rules.group_allowlist 不能为空：群哨只监控显式列出的群")
 	}
-	if c.Sink.GroupID == "" {
-		return errors.New("sink.group_id 不能为空：必须指定唯一的目标接收群")
+	if isTemplateGroupID(c.Sink.GroupID) {
+		return errors.New("sink.group_id 仍是模板占位符：必须指定唯一的目标接收群")
+	}
+	if err := validateLLMBaseURL(c.LLM.BaseURL); err != nil {
+		return err
 	}
 	if c.LLM.Provider != "off" {
-		if c.LLM.BaseURL == "" || c.LLM.APIKey == "" || c.LLM.Model == "" {
+		if c.LLM.BaseURL == "" || !LLMKeyConfigured(c.LLM.APIKey) || c.LLM.Model == "" {
 			return errors.New("llm.base_url / api_key / model 未配置（或把 provider 设为 off）")
 		}
 	}
@@ -593,8 +671,8 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("规则正则无效 %q: %w", p, err)
 		}
 	}
-	if c.Source.AccessToken == "" && !isLoopbackHost(c.Source.Host) {
-		return errors.New("source.access_token 不能为空：OneBot 监听非回环地址时必须设置 token，否则任何人都能冒充协议端注入消息")
+	if !AccessTokenConfigured(c.Source.AccessToken) && !isLoopbackHost(c.Source.Host) {
+		return errors.New("source.access_token 不能为空或仍是模板占位符：OneBot 监听非回环地址时必须设置 token，否则任何人都能冒充协议端注入消息")
 	}
 	if c.WebUI.Port < 0 || c.WebUI.Port > 65535 {
 		return fmt.Errorf("webui.port 无效：%d", c.WebUI.Port)
@@ -640,6 +718,36 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("verify.link_check.daily_cap 应在 1–2000 次之间（当前 %d）", c.Verify.LinkCheck.DailyCap)
 		}
 	}
+	}
+	return nil
+}
+
+func validateLLMBaseURL(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return errors.New("llm.base_url 必须是含 host 的 HTTP(S) 地址，且不能带 userinfo、query 或 fragment")
+	}
+	// 裸 # / 裸 ? 会被 url.Parse 静默吃掉，Fragment 与 RawFragment 都仍是空串
+	// （CI 实测：https://example.com/v1# → fragment="" rawfragment=""）。
+	// 唯一的痕迹是重新序列化后这些字符消失：合法 URL 必须 round-trip 与输入等价。
+	if u.String() != raw {
+		return errors.New("llm.base_url 必须是含 host 的 HTTP(S) 地址，且不能带 userinfo、query 或 fragment")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+	default:
+		return errors.New("llm.base_url 只支持 HTTP(S)")
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return errors.New("llm.base_url 的端口必须在 1–65535 之间")
+		}
 	}
 	return nil
 }
@@ -709,8 +817,21 @@ func SaveOverrides(cfgPath string, ov *Overrides) (*Config, error) {
 		return nil, err
 	}
 	body := append([]byte("# 由群哨 WebUI 生成：这里的值覆盖 config.yaml 中的同名配置，删除本文件即全部恢复。\n"), out...)
-	tmp := OverridesPathFor(cfgPath) + ".tmp"
-	if err := os.WriteFile(tmp, body, 0o600); err != nil {
+	tmpFile, err := os.CreateTemp(filepath.Dir(cfgPath), ".config.overrides-*.tmp")
+	if err != nil {
+		return nil, err
+	}
+	tmp := tmpFile.Name()
+	defer os.Remove(tmp)
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		return nil, err
+	}
+	if _, err := tmpFile.Write(body); err != nil {
+		_ = tmpFile.Close()
+		return nil, err
+	}
+	if err := tmpFile.Close(); err != nil {
 		return nil, err
 	}
 	if err := os.Rename(tmp, OverridesPathFor(cfgPath)); err != nil {

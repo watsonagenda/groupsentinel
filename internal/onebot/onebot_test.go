@@ -446,6 +446,15 @@ func TestSingleDestination(t *testing.T) {
 	if err := s2.SendGroupText(context.Background(), "777", "x"); err == nil {
 		t.Fatal("OnlyGroup 未配置时必须拒绝一切发送")
 	}
+
+	s3 := New("", "")
+	s3.Log = func(string, ...any) {}
+	s3.OnlyGroup = "REPLACE_WITH_SINK_GROUP"
+	s3.GuardTemplateOnlyGroup = true
+	if err := s3.SendGroupText(context.Background(), s3.OnlyGroup, "x"); err == nil ||
+		!strings.Contains(err.Error(), "模板目标群") {
+		t.Fatalf("模板目标群即使匹配 OnlyGroup 也必须强制演练拒绝，得到 %v", err)
+	}
 }
 
 // headerOf 构造带 Bearer token 的握手头。

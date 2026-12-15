@@ -345,7 +345,6 @@ public final class EngineClient: @unchecked Sendable {
             ("GET", "/api/v1/digest/preview"),
             ("GET", "/api/v1/config"),
             ("GET", "/api/v1/reviews/stats"),
-            ("GET", "/api/v1/profile"),
         ]
     }
 

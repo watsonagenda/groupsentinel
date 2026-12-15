@@ -383,6 +383,7 @@ func runCtx(base context.Context, cfgPath string, opt runOpts) error {
 
 	server := onebot.New(cfg.Source.AccessToken, cfg.Account.MasterQQ)
 	server.OnlyGroup = cfg.Sink.GroupID // 单目的地硬约束：所有外发只允许进入这个群
+	server.GuardTemplateOnlyGroup = config.IsTemplateGroupID(cfg.Sink.GroupID)
 	server.Log = log.Printf
 
 	if opt.appMode {
@@ -403,12 +404,13 @@ func runCtx(base context.Context, cfgPath string, opt runOpts) error {
 	}
 
 	sk := &sink.Sink{
-		GroupID:    cfg.Sink.GroupID,
-		DryRun:     cfg.Sink.DryRun,
-		MaxPerHour: cfg.Sink.MaxPerHour,
-		DailyCap:   cfg.Sink.DailyCap,
-		Sender:     server,
-		Log:        log.Printf,
+		GroupID:           cfg.Sink.GroupID,
+		DryRun:            cfg.Sink.DryRun,
+		GuardTemplateSink: config.IsTemplateGroupID(cfg.Sink.GroupID),
+		MaxPerHour:        cfg.Sink.MaxPerHour,
+		DailyCap:          cfg.Sink.DailyCap,
+		Sender:            server,
+		Log:               log.Printf,
 	}
 
 	pl := pipeline.New(cfg, st, engine, classifier, sk)

@@ -12,6 +12,9 @@ BIN="${1:?用法: build_gui_app.sh <qunshao-gui 二进制> [输出目录]}"
 OUT_DIR="${2:-dist}"
 VERSION="${VERSION:-0.0.0}"
 APP="$OUT_DIR/群哨.app"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+ICON_PNG="${QUNSHAO_ICON_PNG:-$SCRIPT_DIR/icon.png}"
+MAKE_ICNS="${QUNSHAO_MAKE_ICNS:-$SCRIPT_DIR/make_icns.sh}"
 
 [ -x "$BIN" ] || {
 	echo "找不到可执行文件：$BIN" >&2
@@ -23,17 +26,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/qunshao"
 chmod +x "$APP/Contents/MacOS/qunshao"
 
-# 图标：icon.png 在 packaging/macos/ 里，转成 AppIcon.icns（可选）。
-if [ -f packaging/macos/icon.png ]; then
-	ICONSET="$(mktemp -d)/AppIcon.iconset"
-	mkdir -p "$ICONSET"
-	for spec in "16 icon_16x16" "32 icon_16x16@2x" "32 icon_32x32" "64 icon_32x32@2x" \
-		"128 icon_128x128" "256 icon_128x128@2x" "256 icon_256x256" "512 icon_256x256@2x" \
-		"512 icon_512x512" "1024 icon_512x512@2x"; do
-		set -- $spec
-		sips -z "$1" "$1" packaging/macos/icon.png --out "$ICONSET/$2.png" >/dev/null
-	done
-	iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+if ! "$MAKE_ICNS" "$ICON_PNG" "$APP/Contents/Resources/AppIcon.icns"; then
+	echo "应用图标生成失败：请检查 $ICON_PNG 是否存在且为 1024x1024" >&2
+	exit 1
 fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -50,7 +45,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>CFBundleShortVersionString</key><string>$VERSION</string>
 	<key>CFBundleVersion</key><string>$VERSION</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
-	<key>LSMinimumSystemVersion</key><string>13.0</string>
+	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>LSMultipleInstancesProhibited</key><true/>
 	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>

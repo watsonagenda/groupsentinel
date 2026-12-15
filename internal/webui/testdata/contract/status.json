@@ -10,10 +10,13 @@
   "groups": [
     "group-1"
   ],
+  "llm_base_url": "",
+  "llm_has_key": false,
   "llm_provider": "",
   "pending": 1,
   "sink_group": "target-group",
   "source_connected": false,
+  "source_has_access_token": false,
   "train": {
     "collected": 0
   },

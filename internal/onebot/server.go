@@ -133,6 +133,9 @@ type Server struct {
 	Master string
 	// OnlyGroup 是唯一允许外发的目标群号；SendGroupText 会强制校验。
 	OnlyGroup string
+	// GuardTemplateOnlyGroup 在目标群仍是模板占位符时阻止一切外发。
+	// webui 首配模式允许模板配置启动，必须在这里保持强制演练。
+	GuardTemplateOnlyGroup bool
 	Log       func(string, ...any)
 
 	Messages chan model.Message
@@ -444,6 +447,9 @@ func (s *Server) GroupList(ctx context.Context) ([]GroupRef, error) {
 // SendGroupText 向唯一目标群发送文本（fire-and-forget，不等 echo）。
 // 单目的地硬约束：目标不是 OnlyGroup 时直接拒绝，防止任何代码路径把消息发到别的群。
 func (s *Server) SendGroupText(ctx context.Context, group, text string) error {
+	if s.GuardTemplateOnlyGroup {
+		return fmt.Errorf("模板目标群强制演练：拒绝发送到群 %q", group)
+	}
 	if s.OnlyGroup == "" || group != s.OnlyGroup {
 		return fmt.Errorf("拒绝发送到群 %q：只允许发送到唯一目标群 %q", group, s.OnlyGroup)
 	}

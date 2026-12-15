@@ -1,12 +1,12 @@
 import Foundation
 
-/// 首次启动引导（方案 A）的只读检测。
-/// 引擎的 `/api/v1/status` 不透出 source.access_token；为了不误报，
-/// 只在白名单和唯一目标群都仍是初始模板值时额外提醒协议端令牌。
+/// 首次启动引导的只读检测。
+/// status 只暴露协议端令牌与模型密钥是否已配置，绝不回显密钥本身。
 public struct SetupGuidance: Equatable, Sendable {
     public enum MissingItem: String, CaseIterable, Sendable {
         case accessToken
         case allowGroups
+        case llm
         case sinkGroup
     }
 
@@ -23,15 +23,30 @@ public struct SetupGuidance: Equatable, Sendable {
         if Self.isSinkPlaceholder(status.sinkGroup) {
             missing.insert(.sinkGroup)
         }
-        // 访问令牌状态不透出，只在白名单和目标群都还是模板值时一并提醒：
-        // 能观察到的两项都没动，基本可以断定整份模板还没编辑过。
-        if missing.contains(.allowGroups) && missing.contains(.sinkGroup) {
+        // status 现在只暴露令牌是否已配置，绝不回显令牌本身。
+        if !status.sourceHasAccessToken {
             missing.insert(.accessToken)
+        }
+        if !Self.hasUsableLLM(
+            provider: status.llmProvider,
+            baseURL: status.llmBaseURL,
+            model: status.llmModel,
+            hasKey: status.llmHasKey
+        ) {
+            missing.insert(.llm)
         }
         self.missing = missing
     }
 
     public var isComplete: Bool { missing.isEmpty }
+
+    /// status 刷新失败时保留最后一次真实检查结果。
+    ///
+    /// 请求失败不等于“配置未完成”：没有真实 status 时必须返回 nil，
+    /// 调用方显示连接错误，并禁止把已有配置误当成首次启动打开可写向导。
+    public static func recovering(from previous: SetupGuidance?) -> SetupGuidance? {
+        previous
+    }
 
     public var title: String { "配置未完成" }
 
@@ -42,11 +57,24 @@ public struct SetupGuidance: Equatable, Sendable {
     }
 
     private static func isSinkPlaceholder(_ value: String) -> Bool {
-        value == "REPLACE_WITH_SINK_GROUP"
+        SetupWizardDraft.isTemplatePlaceholder(value)
     }
 
     private static func isGroupPlaceholder(_ value: String) -> Bool {
-        value == "REPLACE_WITH_GROUP_ID"
+        SetupWizardDraft.isTemplatePlaceholder(value)
+    }
+
+    private static func hasUsableLLM(
+        provider: String,
+        baseURL: String,
+        model: String?,
+        hasKey: Bool
+    ) -> Bool {
+        let modelName = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return provider != "off" &&
+            hasKey &&
+            !modelName.isEmpty &&
+            SetupWizardDraft.isValidBaseURL(baseURL)
     }
 }
 
@@ -55,6 +83,7 @@ extension SetupGuidance.MissingItem {
         switch self {
         case .accessToken: return "协议端访问令牌"
         case .allowGroups: return "监控群白名单"
+        case .llm: return "模型服务"
         case .sinkGroup: return "唯一目标群"
         }
     }
@@ -63,7 +92,8 @@ extension SetupGuidance.MissingItem {
         switch self {
         case .accessToken: return 0
         case .allowGroups: return 1
-        case .sinkGroup: return 2
+        case .llm: return 2
+        case .sinkGroup: return 3
         }
     }
 }

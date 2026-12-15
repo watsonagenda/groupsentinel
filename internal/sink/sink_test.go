@@ -48,6 +48,18 @@ func TestDryRunDoesNotConsumeQuota(t *testing.T) {
 	}
 }
 
+func TestTemplateSinkAlwaysRunsDry(t *testing.T) {
+	fs := &fakeSender{}
+	sk := &Sink{GroupID: "REPLACE_WITH_SINK_GROUP", MaxPerHour: 2, DailyCap: 2, Sender: fs,
+		Log: func(string, ...any) {}}
+	sk.GuardTemplateSink = true
+	sk.SetDryRun(false)
+
+	if !sk.DryRunEnabled() {
+		t.Fatal("模板目标群必须始终保持在演练模式")
+	}
+}
+
 func TestHourlyLimit(t *testing.T) {
 	fs := &fakeSender{}
 	sk := &Sink{GroupID: "g", DryRun: false, MaxPerHour: 2, DailyCap: 100, Sender: fs,

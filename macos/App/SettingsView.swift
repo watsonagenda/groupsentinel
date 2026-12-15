@@ -111,9 +111,9 @@ struct SettingsView: View {
                 Spacer()
                 Button("返回看板") {
                     NotificationCenter.default.post(
-                        name: .qunshaoSelectTab,
+                        name: .qunshaoSelectSidebar,
                         object: nil,
-                        userInfo: ["tab": AppTab.board.rawValue]
+                        userInfo: ["sidebar": AppSidebar.board.rawValue]
                     )
                 }
                 if let cfg {
