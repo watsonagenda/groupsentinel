@@ -21,6 +21,7 @@ public struct StatusResponse: Decodable, Sendable {
     public let webUIHost: String
     public let webUIPort: Int
     public let train: TrainView
+    public let profile: String
     public let app: JSONValue?
 
     public struct Counts: Decodable, Sendable {
@@ -32,6 +33,10 @@ public struct StatusResponse: Decodable, Sendable {
 
     public struct TrainView: Decodable, Sendable {
         public let collected: Int
+
+        public init(collected: Int) {
+            self.collected = collected
+        }
     }
 
     enum CodingKeys: String, CodingKey {
@@ -45,7 +50,7 @@ public struct StatusResponse: Decodable, Sendable {
         case llmModel = "llm_model"
         case webUIHost = "webui_host"
         case webUIPort = "webui_port"
-        case train, app
+        case train, profile, app
     }
 
     public init(from decoder: Decoder) throws {
@@ -64,6 +69,7 @@ public struct StatusResponse: Decodable, Sendable {
         webUIHost = (try? c.decode(String.self, forKey: .webUIHost)) ?? "127.0.0.1"
         webUIPort = (try? c.decode(Int.self, forKey: .webUIPort)) ?? 0
         train = (try? c.decode(TrainView.self, forKey: .train)) ?? TrainView(collected: 0)
+        profile = (try? c.decode(String.self, forKey: .profile)) ?? ""
         app = try? c.decodeIfPresent(JSONValue.self, forKey: .app)
     }
 
@@ -72,14 +78,61 @@ public struct StatusResponse: Decodable, Sendable {
         version = ""; uptimeSeconds = 0; sourceConnected = false; dropped = 0
         dryRun = true; sinkGroup = ""; groups = []; counts = .empty; pending = 0
         llmProvider = "off"; llmModel = nil; webUIHost = "127.0.0.1"
-        webUIPort = 0; train = TrainView(collected: 0); app = nil
+        webUIPort = 0; train = TrainView(collected: 0); profile = ""; app = nil
     }
 
     public static let empty = StatusResponse()
+
+    /// 仅供壳在 status 请求失败时保持「未知即未完成」的安全提示。
+    public static let placeholder = StatusResponse(
+        version: "",
+        sourceConnected: false,
+        dryRun: true,
+        sinkGroup: "REPLACE_WITH_SINK_GROUP",
+        groups: ["REPLACE_WITH_GROUP_ID"],
+        llmProvider: "off"
+    )
+
+    /// 供壳在 status 请求失败时保持「未知即未完成」的安全提示。
+    public init(
+        version: String,
+        uptimeSeconds: Int64 = 0,
+        sourceConnected: Bool,
+        dropped: Int64 = 0,
+        dryRun: Bool,
+        sinkGroup: String,
+        groups: [String],
+        counts: Counts = .empty,
+        pending: Int = 0,
+        llmProvider: String,
+        llmModel: String? = nil,
+        webUIHost: String = "127.0.0.1",
+        webUIPort: Int = 0,
+        train: TrainView = TrainView(collected: 0),
+        profile: String = "",
+        app: JSONValue? = nil
+    ) {
+        self.version = version
+        self.uptimeSeconds = uptimeSeconds
+        self.sourceConnected = sourceConnected
+        self.dropped = dropped
+        self.dryRun = dryRun
+        self.sinkGroup = sinkGroup
+        self.groups = groups
+        self.counts = counts
+        self.pending = pending
+        self.llmProvider = llmProvider
+        self.llmModel = llmModel
+        self.webUIHost = webUIHost
+        self.webUIPort = webUIPort
+        self.train = train
+        self.profile = profile
+        self.app = app
+    }
 }
 
 extension StatusResponse.Counts {
-    static let empty = StatusResponse.Counts(total: 0, immediate: 0, digest: 0, ignored: 0)
+    public static let empty = StatusResponse.Counts(total: 0, immediate: 0, digest: 0, ignored: 0)
 }
 
 // MARK: - /api/v1/cards
@@ -128,6 +181,15 @@ public struct Card: Decodable, Sendable, Identifiable {
     public let fragment: Bool
     public let verifyStatus: String?
     public let verifyNote: String?
+
+    /// 需求 §6 第 4 条：只要模型或人工留下过判定痕迹，界面就要显示这一行。
+    /// 不能只看 category/reason：模型可能返回 uncertain=true 但两个文本字段都为空。
+    public var hasVisibleJudgement: Bool {
+        let hasCategory = !(category ?? "").isEmpty
+        let hasReason = !(reason ?? "").isEmpty
+        let hasSource = !(verdictBy ?? "").isEmpty
+        return uncertain || hasCategory || hasReason || hasSource
+    }
 
     enum CodingKeys: String, CodingKey {
         case seq, text
@@ -231,9 +293,42 @@ public struct ConfigSnapshot: Decodable, Sendable {
     public let maxPerHour: Int
     public let dailyCap: Int
     public let llm: LLMView
+    public let train: TrainConfig
     public let webUIHost: String
     public let webUIPort: Int
     public let webUIAllowRemote: Bool
+    public let overridesPath: String
+
+    public struct TrainConfig: Decodable, Sendable {
+        public let targetCount: Int
+        public let targetHours: Int
+        public let maxCount: Int
+        public let minConfirmed: Int
+
+        enum CodingKeys: String, CodingKey {
+            case targetCount = "target_count"
+            case targetHours = "target_hours"
+            case maxCount = "max_count"
+            case minConfirmed = "min_confirmed"
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            targetCount = (try? c.decode(Int.self, forKey: .targetCount)) ?? 0
+            targetHours = (try? c.decode(Int.self, forKey: .targetHours)) ?? 0
+            maxCount = (try? c.decode(Int.self, forKey: .maxCount)) ?? 0
+            minConfirmed = (try? c.decode(Int.self, forKey: .minConfirmed)) ?? 0
+        }
+
+        init(targetCount: Int, targetHours: Int, maxCount: Int, minConfirmed: Int) {
+            self.targetCount = targetCount
+            self.targetHours = targetHours
+            self.maxCount = maxCount
+            self.minConfirmed = minConfirmed
+        }
+    }
+
+    static let emptyTrain = TrainConfig(targetCount: 0, targetHours: 0, maxCount: 0, minConfirmed: 0)
 
     public struct LLMView: Decodable, Sendable {
         public let provider: String
@@ -249,9 +344,11 @@ public struct ConfigSnapshot: Decodable, Sendable {
         case maxPerHour = "max_per_hour"
         case dailyCap = "daily_cap"
         case llm
+        case train
         case webUIHost = "webui_host"
         case webUIPort = "webui_port"
         case webUIAllowRemote = "webui_allow_remote"
+        case overridesPath = "overrides_path"
     }
 
     public init(from decoder: Decoder) throws {
@@ -262,9 +359,11 @@ public struct ConfigSnapshot: Decodable, Sendable {
         maxPerHour = (try? c.decode(Int.self, forKey: .maxPerHour)) ?? 0
         dailyCap = (try? c.decode(Int.self, forKey: .dailyCap)) ?? 0
         llm = (try? c.decode(LLMView.self, forKey: .llm)) ?? LLMView.empty
+        train = (try? c.decode(TrainConfig.self, forKey: .train)) ?? ConfigSnapshot.emptyTrain
         webUIHost = (try? c.decode(String.self, forKey: .webUIHost)) ?? "127.0.0.1"
         webUIPort = (try? c.decode(Int.self, forKey: .webUIPort)) ?? 0
         webUIAllowRemote = (try? c.decode(Bool.self, forKey: .webUIAllowRemote)) ?? false
+        overridesPath = (try? c.decode(String.self, forKey: .overridesPath)) ?? ""
     }
 }
 
@@ -279,6 +378,111 @@ public struct ServerError: Decodable, Sendable, Error, LocalizedError {
     public let code: ServerErrorCode?
 
     public var errorDescription: String? { error }
+}
+
+// MARK: - 写操作回执（第 3 步）
+
+/// POST /api/v1/reviews → {"ok":true,"seq":N,"lane":"…"}
+public struct ReviewAck: Decodable, Sendable {
+    public let ok: Bool
+    public let seq: Int64
+    public let lane: String
+
+    enum CodingKeys: String, CodingKey { case ok, seq, lane }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = (try? c.decode(Bool.self, forKey: .ok)) ?? true
+        seq = (try? c.decode(Int64.self, forKey: .seq)) ?? 0
+        lane = (try? c.decode(String.self, forKey: .lane)) ?? ""
+    }
+}
+
+/// 批量 / 一键同意 → {"updated":N,"skipped":M}
+public struct BulkAck: Decodable, Sendable {
+    public let updated: Int
+    public let skipped: Int
+
+    enum CodingKeys: String, CodingKey { case updated, skipped }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        updated = (try? c.decode(Int.self, forKey: .updated)) ?? 0
+        skipped = (try? c.decode(Int.self, forKey: .skipped)) ?? 0
+    }
+}
+
+/// PUT/DELETE /api/v1/profile → {"profile": "…"}（清空后是 config.yaml 里的基础描述）
+public struct ProfileResp: Decodable, Sendable {
+    public let profile: String
+
+    enum CodingKeys: String, CodingKey { case profile }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        profile = (try? c.decode(String.self, forKey: .profile)) ?? ""
+    }
+}
+
+/// POST /api/v1/config → {"saved":true,"restart_required":true,"notice":"…","config":{…}}
+public struct ConfigSaveAck: Decodable, Sendable {
+    public let saved: Bool
+    public let restartRequired: Bool
+    public let notice: String
+    public let config: ConfigSnapshot?
+
+    enum CodingKeys: String, CodingKey {
+        case saved
+        case restartRequired = "restart_required"
+        case notice
+        case config
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        saved = (try? c.decode(Bool.self, forKey: .saved)) ?? true
+        restartRequired = (try? c.decode(Bool.self, forKey: .restartRequired)) ?? false
+        notice = (try? c.decode(String.self, forKey: .notice)) ?? ""
+        config = try? c.decodeIfPresent(ConfigSnapshot.self, forKey: .config)
+    }
+}
+
+/// POST /api/v1/config 的请求体。字段与 internal/webui 的 configPostReq 对齐。
+/// 只发要改的字段（可空=不改），确认位原样透传给服务端裁决。
+public struct ConfigPutRequest: Encodable, Sendable {
+    public var allowGroups: [String]?
+    public var sinkGroup: String?
+    public var dryRun: Bool?
+    public var confirmSinkChange: Bool?
+    public var confirmDisableDryRun: Bool?
+    public var maxPerHour: Int?
+    public var dailyCap: Int?
+    public var trainTargetCount: Int?
+    public var trainTargetHours: Int?
+    public var trainMinConfirmed: Int?
+    public var trainMaxCount: Int?
+
+    public enum CodingKeys: String, CodingKey {
+        case allowGroups = "allow_groups"
+        case sinkGroup = "sink_group"
+        case dryRun = "dry_run"
+        case confirmSinkChange = "confirm_sink_change"
+        case confirmDisableDryRun = "confirm_disable_dry_run"
+        case maxPerHour = "max_per_hour"
+        case dailyCap = "daily_cap"
+        case trainTargetCount = "train_target_count"
+        case trainTargetHours = "train_target_hours"
+        case trainMinConfirmed = "train_min_confirmed"
+        case trainMaxCount = "train_max_count"
+    }
+
+    public init() {}
+}
+
+/// 服务端配置类错误（400）：{"error": "…", "code": "confirm_sink_change"}。
+public struct ServerConfigError: Decodable, Sendable, Error {
+    public let error: String
+    public let code: ServerErrorCode?
 }
 
 // MARK: - 任意 JSON（用于 status.app 这类形状不固定的字段）
