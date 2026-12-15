@@ -71,7 +71,7 @@ public struct SetupGuidance: Equatable, Sendable {
         hasKey: Bool
     ) -> Bool {
         let modelName = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return provider == "openai_compatible" &&
+        return provider != "off" &&
             hasKey &&
             !modelName.isEmpty &&
             SetupWizardDraft.isValidBaseURL(baseURL)
