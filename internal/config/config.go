@@ -95,7 +95,8 @@ type Account struct {
 }
 
 func isTemplateGroupID(id string) bool {
-	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(id)), "REPLACE_")
+	value := strings.TrimSpace(id)
+	return value == "" || strings.HasPrefix(strings.ToUpper(value), "REPLACE_")
 }
 
 type Source struct {
@@ -114,8 +115,8 @@ func IsAccessTokenPlaceholder(token string) bool {
 
 // AccessTokenConfigured 区分"文件里有占位符"和"用户真的配置了令牌"。
 func AccessTokenConfigured(token string) bool {
-	// 大小写变体（replace_with_access_token）也当占位符：与白名单/目标群的
-	// REPLACE_ 前缀判断保持一致，否则同一个「没填完」会出现两种结论。
+	// 占位符大小写变体也当占位符：与白名单/目标群的 REPLACE_ 前缀判断
+	// 保持一致，否则同一个「没填完」会出现两种结论。
 	return strings.TrimSpace(token) != "" && !IsAccessTokenPlaceholder(token)
 }
 
@@ -129,7 +130,7 @@ func groupAllowlistNeedsSetup(groups []string) bool {
 		return true
 	}
 	for _, group := range groups {
-		if group == "" || isTemplateGroupID(group) {
+		if isTemplateGroupID(group) {
 			return true
 		}
 	}

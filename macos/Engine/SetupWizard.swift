@@ -3,7 +3,7 @@ import Foundation
 /// 四屏向导的纯状态机。这里不接触 UI，也不做网络请求；
 /// 客户端校验只为了给出与引擎一致的提前反馈，最终语义仍由服务端裁决。
 public struct SetupWizardDraft: Equatable, Sendable {
-    private static let sourceAccessTokenPlaceholder = "replace_with_access_token"
+    private static let sourceAccessTokenPlaceholder = "REPLACE_WITH_ACCESS_TOKEN"
     private static let defaultLLMBaseURL = "http://127.0.0.1:3425/v1"
 
     private struct Baseline: Equatable, Sendable {

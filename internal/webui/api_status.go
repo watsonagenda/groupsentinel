@@ -328,7 +328,7 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 	if req.SourceAccessToken != nil {
 		token := strings.TrimSpace(*req.SourceAccessToken)
 		if token != "" {
-			if token == config.AccessTokenPlaceholder {
+			if config.IsAccessTokenPlaceholder(token) {
 				writeErr(w, http.StatusBadRequest, "协议端访问令牌仍是模板占位符，请替换为真实令牌")
 				return
 			}

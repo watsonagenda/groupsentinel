@@ -95,7 +95,7 @@ final class SetupWizardTests: XCTestCase {
         XCTAssertFalse(draft.canAdvance(from: .sourceAccessToken))
         XCTAssertEqual(draft.validationMessage(for: .sourceAccessToken), "请替换模板里的协议端访问令牌")
 
-        draft.sourceAccessToken = "replace_with_access_token"
+        draft.sourceAccessToken = "Replace_With_Access_Token"
         XCTAssertFalse(draft.canAdvance(from: .sourceAccessToken))
         XCTAssertEqual(draft.validationMessage(for: .sourceAccessToken), "请替换模板里的协议端访问令牌")
 

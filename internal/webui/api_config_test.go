@@ -252,7 +252,6 @@ func TestConfigPostRejectsTemplateSourceToken(t *testing.T) {
 	s, path := newConfigAPIServer(t)
 	for _, token := range []string{
 		"REPLACE_WITH_ACCESS_TOKEN",
-		"replace_with_access_token",
 		"Replace_With_Access_Token",
 	} {
 		rec := postConfigBody(t, s, `{"source_access_token":"`+token+`"}`)

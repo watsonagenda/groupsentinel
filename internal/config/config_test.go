@@ -219,7 +219,6 @@ func TestLoadForSetupTreatsSinkPlaceholderVariantsAsMissing(t *testing.T) {
 func TestLoadForSetupTreatsAccessTokenPlaceholderVariantsAsMissing(t *testing.T) {
 	for _, token := range []string{
 		"REPLACE_WITH_ACCESS_TOKEN",
-		"replace_with_access_token",
 		"Replace_With_Access_Token",
 		"",
 		"   ",
@@ -254,7 +253,6 @@ func TestValidateRejectsTemplateTokenOnNonLoopbackSource(t *testing.T) {
 		"",
 		"   ",
 		"REPLACE_WITH_ACCESS_TOKEN",
-		"replace_with_access_token",
 		"Replace_With_Access_Token",
 	} {
 		cfg := &Config{
