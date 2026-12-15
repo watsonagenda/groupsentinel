@@ -22,6 +22,8 @@ func TestLLMBaseURLValidation(t *testing.T) {
 	invalid := []string{
 		"not-a-url",
 		"https://",
+		"http://127.0.0.1:999999/v1",
+		"http://127.0.0.1:0/v1",
 		"ftp://example.com/v1",
 		"https://user:secret@example.com/v1",
 		"https://example.com/v1?key=secret",

@@ -36,9 +36,11 @@ struct QunshaoApp: App {
                             configDirectory: model.configDirectory,
                             onFillWizard: {
                                 wizardDeferred = true
-                                wizardDraft = model.makeSetupWizardDraft()
-                                wizardDraft.resume()
-                                wizardVisible = true
+                                if let draft = model.makeSetupWizardDraft() {
+                                    wizardDraft = draft
+                                    wizardDraft.resume()
+                                    wizardVisible = true
+                                }
                             },
                             onOpenConfig: openConfigDirectory
                         )
@@ -81,7 +83,8 @@ struct QunshaoApp: App {
             }
             .onChange(of: model.setupGuidance) { _, guidance in
                 guard let guidance, !guidance.isComplete, !wizardDeferred, !wizardVisible else { return }
-                wizardDraft = model.makeSetupWizardDraft()
+                guard let draft = model.makeSetupWizardDraft() else { return }
+                wizardDraft = draft
                 wizardVisible = true
             }
         }
@@ -326,8 +329,9 @@ final class EngineViewModel: ObservableObject {
             lastError = nil
         } catch {
             lastError = error.localizedDescription
-            // status 拉不到时不能静默：没有 setupGuidance 看板横幅根本不渲染。
-            // 只在一次都没拿到过时兜底，避免 15 秒轮询把已有横幅打成占位态。
+            // 请求失败不是配置检查结果。未知状态不编造「未完成」，避免把已有
+            // 配置误当成首次启动并自动打开可整体覆盖配置的向导；看板自身会
+            // 用 lastError 显示阻塞错误。
             setupGuidance = SetupGuidance.recovering(from: setupGuidance)
         }
     }
@@ -337,8 +341,8 @@ final class EngineViewModel: ObservableObject {
         return try await client.getConfig()
     }
 
-    func makeSetupWizardDraft() -> SetupWizardDraft {
-        SetupWizardDraft(status: latestStatus ?? .placeholder)
+    func makeSetupWizardDraft() -> SetupWizardDraft? {
+        latestStatus.map { SetupWizardDraft(status: $0) }
     }
 
     func getProfileText() async throws -> String {

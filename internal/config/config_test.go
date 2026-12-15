@@ -183,6 +183,37 @@ func TestLoadForSetupTreatsMixedGroupPlaceholdersAsMissing(t *testing.T) {
 	}
 }
 
+func TestLoadForSetupTreatsSinkPlaceholderVariantsAsMissing(t *testing.T) {
+	for _, sink := range []string{
+		"REPLACE_WITH_SINK_GROUP",
+		"replace_with_sink_group",
+		"Replace_With_Sink_Group",
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		body := "rules:\n  group_allowlist: [\"100200300\"]\n" +
+			"sink:\n  group_id: \"" + sink + "\"\n" +
+			"source:\n  access_token: \"{{SECRET_nrfctohz}}\"\n" +
+			"llm:\n  provider: off\n"
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, missing, err := LoadForSetup(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "sink.group_id：唯一的目标群"
+		found := false
+		for _, m := range missing {
+			if m == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("目标群 %q 必须报告为未配置，实际缺失列表：%q", sink, missing)
+		}
+	}
+}
+
 // 占位符的大小写变体也必须算「没填完」：白名单与目标群走 REPLACE_ 前缀判断，
 // 令牌这里若只做精确匹配，同一份配置会得出两种结论。
 func TestLoadForSetupTreatsAccessTokenPlaceholderVariantsAsMissing(t *testing.T) {
@@ -214,6 +245,24 @@ func TestLoadForSetupTreatsAccessTokenPlaceholderVariantsAsMissing(t *testing.T)
 		}
 		if !found {
 			t.Fatalf("令牌 %q 必须报告为未配置，实际缺失列表：%q", token, missing)
+		}
+	}
+}
+
+func TestValidateRejectsTemplateTokenOnNonLoopbackSource(t *testing.T) {
+	for _, token := range []string{
+		"",
+		"   ",
+		"REPLACE_WITH_ACCESS_TOKEN",
+		"replace_with_access_token",
+		"Replace_With_Access_Token",
+	} {
+		cfg := &Config{
+			Source: Source{Host: "192.168.1.10", AccessToken: token},
+			Sink:   Sink{GroupID: "100200301", DryRun: true},
+		}
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("非回环监听下的空值或模板令牌 %q 不得通过正式校验", token)
 		}
 	}
 }

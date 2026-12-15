@@ -115,6 +115,23 @@ final class SetupGuidanceTests: XCTestCase {
         }
     }
 
+    func testSinkPlaceholderCaseVariantsAreIncomplete() {
+        for sink in ["replace_with_sink_group", "Replace_With_Sink_Group"] {
+            let guidance = SetupGuidance(status: status(
+                sinkGroup: sink,
+                groups: ["100200301"],
+                sourceHasAccessToken: true,
+                llmProvider: "openai_compatible",
+                llmBaseURL: "http://127.0.0.1:3425/v1",
+                llmModel: "magpie-local",
+                llmHasKey: true
+            ))
+
+            XCTAssertFalse(guidance.isComplete, "目标群不应接受占位符大小写变体：\(sink)")
+            XCTAssertEqual(guidance.missing, [.sinkGroup])
+        }
+    }
+
     func testPlaceholderAccessTokenIsStillIncomplete() {
         let guidance = SetupGuidance(status: status(
             sinkGroup: "100200300",
@@ -175,13 +192,10 @@ final class SetupGuidanceTests: XCTestCase {
         XCTAssertEqual(invalidURL.missing, [.llm])
     }
 
-    // 界面按 setupGuidance == nil 决定要不要渲染横幅。握手成功但 status 一直失败时，
-    // 兜底必须给出一份「未完成」，否则用户看到的是一个安静的空看板。
-    func testRecoveringFromNilStatusYieldsIncompleteGuidance() {
-        let recovered = SetupGuidance.recovering(from: nil)
-
-        XCTAssertFalse(recovered.isComplete)
-        XCTAssertEqual(recovered.missing, [.accessToken, .allowGroups, .llm, .sinkGroup])
+    // 请求失败不是配置检查结果：没有真实 status 时不能编造一份「未完成」，
+    // 否则壳会把已有配置当成首次启动，并打开可整体覆盖配置的向导。
+    func testUnknownStatusDoesNotInventIncompleteGuidance() {
+        XCTAssertNil(SetupGuidance.recovering(from: nil))
     }
 
     // 轮询是每 15 秒一次的：已经拿到过真实 status 就不能被兜底打回占位态，

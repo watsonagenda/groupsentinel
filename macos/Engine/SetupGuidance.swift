@@ -40,14 +40,12 @@ public struct SetupGuidance: Equatable, Sendable {
 
     public var isComplete: Bool { missing.isEmpty }
 
-    /// status 连续拉不到时的兜底。
+    /// status 刷新失败时保留最后一次真实检查结果。
     ///
-    /// 界面按 `setupGuidance == nil` 决定要不要渲染横幅，所以这里绝不能返回 nil
-    /// 的等价物：握手成功但 status 一直失败（401 / 超时）时，用户必须还能看到
-    /// 「配置未完成」的提示，而不是一个安静的空看板。
-    /// 已经拿到过一次真实 status 就保留原值，避免轮询反复把已有横幅打成占位态。
-    public static func recovering(from previous: SetupGuidance?) -> SetupGuidance {
-        previous ?? SetupGuidance(status: .placeholder)
+    /// 请求失败不等于“配置未完成”：没有真实 status 时必须返回 nil，
+    /// 调用方显示连接错误，并禁止把已有配置误当成首次启动打开可写向导。
+    public static func recovering(from previous: SetupGuidance?) -> SetupGuidance? {
+        previous
     }
 
     public var title: String { "配置未完成" }

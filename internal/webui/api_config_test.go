@@ -250,11 +250,17 @@ func TestConfigViewDoesNotTreatBlankLLMKeyAsConfigured(t *testing.T) {
 
 func TestConfigPostRejectsTemplateSourceToken(t *testing.T) {
 	s, path := newConfigAPIServer(t)
-	rec := postConfigBody(t, s, `{"source_access_token":"REPLACE_WITH_ACCESS_TOKEN"}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("模板占位令牌应拒绝：%d %s", rec.Code, rec.Body.String())
-	}
-	if _, err := os.Stat(config.OverridesPathFor(path)); !os.IsNotExist(err) {
-		t.Fatalf("拒绝请求不得写入覆盖层：%v", err)
+	for _, token := range []string{
+		"REPLACE_WITH_ACCESS_TOKEN",
+		"replace_with_access_token",
+		"Replace_With_Access_Token",
+	} {
+		rec := postConfigBody(t, s, `{"source_access_token":"`+token+`"}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("模板占位令牌 %q 应拒绝：%d %s", token, rec.Code, rec.Body.String())
+		}
+		if _, err := os.Stat(config.OverridesPathFor(path)); !os.IsNotExist(err) {
+			t.Fatalf("拒绝请求不得写入覆盖层：%v", err)
+		}
 	}
 }

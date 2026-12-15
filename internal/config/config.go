@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,6 +94,10 @@ type Account struct {
 	BotQQ    string `yaml:"bot_qq"`    // 协议端登录的小号，仅作记录
 }
 
+func isTemplateGroupID(id string) bool {
+	return strings.HasPrefix(strings.ToUpper(strings.TrimSpace(id)), "REPLACE_")
+}
+
 type Source struct {
 	Host        string `yaml:"host"`
 	Port        int    `yaml:"port"`
@@ -101,12 +106,17 @@ type Source struct {
 
 const AccessTokenPlaceholder = "REPLACE_WITH_ACCESS_TOKEN"
 
+// IsAccessTokenPlaceholder 只判断一个输入是否仍是可预测的模板值；
+// 写入校验与状态展示必须共用它，避免「保存成功但显示未配置」。
+func IsAccessTokenPlaceholder(token string) bool {
+	return strings.EqualFold(strings.TrimSpace(token), AccessTokenPlaceholder)
+}
+
 // AccessTokenConfigured 区分"文件里有占位符"和"用户真的配置了令牌"。
 func AccessTokenConfigured(token string) bool {
-	token = strings.TrimSpace(token)
 	// 大小写变体（replace_with_access_token）也当占位符：与白名单/目标群的
 	// REPLACE_ 前缀判断保持一致，否则同一个「没填完」会出现两种结论。
-	return token != "" && !strings.EqualFold(token, AccessTokenPlaceholder)
+	return strings.TrimSpace(token) != "" && !IsAccessTokenPlaceholder(token)
 }
 
 // LLMKeyConfigured 区分空白占位文本和真实模型密钥。
@@ -119,8 +129,7 @@ func groupAllowlistNeedsSetup(groups []string) bool {
 		return true
 	}
 	for _, group := range groups {
-		group = strings.TrimSpace(group)
-		if group == "" || strings.HasPrefix(strings.ToUpper(group), "REPLACE_") {
+		if group == "" || isTemplateGroupID(group) {
 			return true
 		}
 	}
@@ -479,7 +488,7 @@ func (c *Config) missingForSetup() []string {
 	if groupAllowlistNeedsSetup(c.Rules.GroupAllowlist) {
 		out = append(out, "rules.group_allowlist：要监控哪些群")
 	}
-	if c.Sink.GroupID == "" || strings.HasPrefix(c.Sink.GroupID, "REPLACE_") {
+	if c.Sink.GroupID == "" || isTemplateGroupID(c.Sink.GroupID) {
 		out = append(out, "sink.group_id：唯一的目标群")
 	}
 	if !AccessTokenConfigured(c.Source.AccessToken) {
@@ -639,8 +648,8 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("规则正则无效 %q: %w", p, err)
 		}
 	}
-	if c.Source.AccessToken == "" && !isLoopbackHost(c.Source.Host) {
-		return errors.New("source.access_token 不能为空：OneBot 监听非回环地址时必须设置 token，否则任何人都能冒充协议端注入消息")
+	if !AccessTokenConfigured(c.Source.AccessToken) && !isLoopbackHost(c.Source.Host) {
+		return errors.New("source.access_token 不能为空或仍是模板占位符：OneBot 监听非回环地址时必须设置 token，否则任何人都能冒充协议端注入消息")
 	}
 	if c.WebUI.Port < 0 || c.WebUI.Port > 65535 {
 		return fmt.Errorf("webui.port 无效：%d", c.WebUI.Port)
@@ -710,6 +719,12 @@ func validateLLMBaseURL(raw string) error {
 	case "http", "https":
 	default:
 		return errors.New("llm.base_url 只支持 HTTP(S)")
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return errors.New("llm.base_url 的端口必须在 1–65535 之间")
+		}
 	}
 	return nil
 }

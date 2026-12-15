@@ -94,7 +94,7 @@ public struct StatusResponse: Decodable, Sendable {
 
     public static let empty = StatusResponse()
 
-    /// 仅供壳在 status 请求失败时保持「未知即未完成」的安全提示。
+    /// 仅供测试和调用方显式构造占位状态；不得用于把请求失败解释成首次启动。
     public static let placeholder = StatusResponse(
         version: "",
         sourceConnected: false,
