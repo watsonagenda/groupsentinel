@@ -46,15 +46,15 @@ jobs:
         with:
           go-version: "1.25"
       - run: go mod tidy
-      - name: swift-test
-        working-directory: macos
-        run: swift test
       - name: contract-fixtures
         run: |
           UPDATE_CONTRACT=1 go test ./internal/webui -run TestContractFixtures -count=1
           test -s internal/webui/testdata/contract/status.json
           mkdir -p macos/Tests/QunshaoEngineTests/Fixtures
           cp internal/webui/testdata/contract/*.json macos/Tests/QunshaoEngineTests/Fixtures/
+      - name: swift-test
+        working-directory: macos
+        run: swift test
       - name: swift-build
         working-directory: macos
         run: swift build -c release
