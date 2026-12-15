@@ -633,8 +633,8 @@ func (c *Config) Validate() error {
 	if len(c.Rules.GroupAllowlist) == 0 {
 		return errors.New("rules.group_allowlist 不能为空：群哨只监控显式列出的群")
 	}
-	if c.Sink.GroupID == "" {
-		return errors.New("sink.group_id 不能为空：必须指定唯一的目标接收群")
+	if !isTemplateGroupID(c.Sink.GroupID) {
+		return errors.New("sink.group_id 不能为空或仍是模板占位符：必须指定唯一的目标接收群")
 	}
 	if err := validateLLMBaseURL(c.LLM.BaseURL); err != nil {
 		return err

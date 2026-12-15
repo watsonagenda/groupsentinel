@@ -265,4 +265,23 @@ func TestValidateRejectsTemplateTokenOnNonLoopbackSource(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsTemplateSinkGroup(t *testing.T) {
+	for _, sink := range []string{
+		"",
+		"   ",
+		"REPLACE_WITH_SINK_GROUP",
+		"replace_with_sink_group",
+		"Replace_With_Sink_Group",
+	} {
+		cfg := &Config{
+			Rules:  Rules{GroupAllowlist: []string{"100200300"}},
+			Sink:   Sink{GroupID: sink, DryRun: true},
+			Source: Source{Host: "127.0.0.1"},
+		}
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("空值或模板目标群 %q 不得通过正式校验", sink)
+		}
+	}
+}
+
 func strPtr(s string) *string { return &s }

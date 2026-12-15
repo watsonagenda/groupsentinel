@@ -104,7 +104,7 @@ public struct StatusResponse: Decodable, Sendable {
         llmProvider: "off"
     )
 
-    /// 供壳在 status 请求失败时保持「未知即未完成」的安全提示。
+    /// 常规成员初始化器；status 请求失败不得用它推断首次启动。
     public init(
         version: String,
         uptimeSeconds: Int64 = 0,
