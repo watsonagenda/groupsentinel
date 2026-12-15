@@ -1,10 +1,9 @@
 import XCTest
 @testable import QunshaoEngine
 
-/// 重启是验收路径的收尾动作（向导保存后「立即重启」），必须单独锁死。
-/// 历史上这些用例一个都没写，于是同一个 EngineProcess 实例第二次 start() 时
-/// 复用了已启动过的 Process、handshakeDelivered 永不复位，重启静默失败：
-/// 引擎照旧跑旧配置，界面上只看得到「配置已保存」。
+/// 锁死 EngineProcess 的 stop/start 语义：同一实例必须启动新进程，
+/// 并为新一轮会话再次交付握手。当前 App 的向导路径每次都会新建实例，
+/// 这些用例守的是底层生命周期契约，不是那次向导自动化假阳性的根因。
 final class EngineRestartTests: XCTestCase {
     private var tempDir: URL!
 
@@ -35,7 +34,7 @@ final class EngineRestartTests: XCTestCase {
         return condition()
     }
 
-    /// 一次「保存后立即重启」的完整语义：
+    /// 同一个 EngineProcess 停止后再次启动的完整语义：
     /// 旧进程真的被收掉 → 新进程起来 → 第二次握手仍然交付。
     func testStopThenStartLaunchesNewEngineAndDeliversSecondHandshake() throws {
         let counter = tempDir.appendingPathComponent("runs.txt")
@@ -60,15 +59,15 @@ final class EngineRestartTests: XCTestCase {
         XCTAssertTrue(process.stop(gracePeriod: 5), "stop 应在宽限期内体面收掉引擎")
         XCTAssertTrue(waitUntil(3) { !process.isRunning }, "stop 后旧进程不应仍在运行")
 
-        // 关键：同一个实例再次 start（这正是向导「立即重启」走的路径）。
+        // 同一个实例再次 start，锁死可重启语义，不代表当前向导路径复用实例。
         try process.start(
             onHandshake: { _ in handshakes.increment() },
             onExit: { _ in }
         )
         XCTAssertEqual(waitUntil(8) { handshakes.value == 2 }, true,
-                       "重启后第二次握手必须再次交付（历史上被 handshakeDelivered 吞掉）")
+                       "重启后第二次握手必须再次交付，不能被上一轮状态吞掉")
         XCTAssertEqual((try String(contentsOf: counter, encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines), "2",
-                       "必须是新启动的进程，而不是复用旧 Process 的空操作")
+                       "必须是新启动的进程，而不是沿用上一轮 Process 状态")
         XCTAssertTrue(waitUntil(3) { process.isRunning }, "新引擎应处于运行状态")
         XCTAssertNotEqual(process.processIdentifier, firstPID, "新引擎必须是另一个进程")
         _ = process.stop(gracePeriod: 5)

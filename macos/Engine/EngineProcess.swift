@@ -31,8 +31,9 @@ public final class EngineProcess: EngineManaging, @unchecked Sendable {
     private let binaryURL: URL
     private let workingDirectory: URL
     private let stderrLogURL: URL?
-    /// `Process` 不能复用：同一个实例第二次 run() 是空操作（引擎照旧跑旧的），
-    /// 于是「保存后立即重启」会静默失败。每次 start() 都新建一个。
+    /// `Process` 实例不能重复启动。这里让同一个 EngineProcess 在 stop 后
+    /// 重建进程与管道，保证重复 start 的语义明确；当前 App 的向导路径
+    /// 每次仍会新建实例。
     private var process = Process()
     private var stdoutPipe = Pipe()
     private var stderrPipe = Pipe()
@@ -52,8 +53,8 @@ public final class EngineProcess: EngineManaging, @unchecked Sendable {
 
     public func start(onHandshake: @escaping @Sendable (Handshake) -> Void,
                       onExit: @escaping @Sendable (Int32) -> Void) throws {
-        // 每次启动都是全新的一次进程会话：错误的复用会让 run() 变成空操作，
-        // 也会让上一轮遗留的管道回调继续往旧进程上写。全部重置。
+        // 即使调用方复用 EngineProcess，也必须为新会话重建进程与管道；
+        // 旧管道回调不能继续写已经失效的文件描述符。
         process = Process()
         // 旧管道上的回调指向已经死掉的文件描述符，先摘掉再整套换新，
         // 否则上一轮的残留数据会混进新一次握手的解析。
