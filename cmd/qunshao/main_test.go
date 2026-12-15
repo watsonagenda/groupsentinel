@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -11,23 +10,35 @@ import (
 	"github.com/watsonagenda/groupsentinel/internal/config"
 )
 
-// TestInitTemplateLoads 保证 init 生成的模板本身能通过 config 校验：
-// 用户拿到的第一份配置就是可加载的，剩下的只是替换占位符。
+// TestInitTemplateLoads 保证 init 生成的模板能被首次配置加载器打开，
+// 并明确列出待替换项；严格校验必须等占位符替换后才通过。
 func TestInitTemplateLoads(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(app.InitTemplate), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load(path)
+	cfg, missing, err := config.LoadForSetup(path)
 	if err != nil {
-		t.Fatalf("init 模板必须能加载：%v", err)
+		t.Fatalf("init 模板必须能被首次配置加载器打开：%v", err)
+	}
+	for _, want := range []string{
+		"rules.group_allowlist：要监控哪些群",
+		"sink.group_id：唯一的目标群",
+		"source.access_token：协议端访问令牌",
+	} {
+		found := false
+		for _, got := range missing {
+			if got == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("init 模板必须报告缺失项 %q，实际：%q", want, missing)
+		}
 	}
 	if !cfg.Sink.DryRun {
 		t.Fatal("模板应默认演练模式")
-	}
-	missing := cfg.MissingForSetup()
-	if !slices.Contains(missing, "sink.group_id：唯一的目标群") {
-		t.Fatal("模板目标群占位符必须按未配置处理")
 	}
 	if len(cfg.Rules.GroupAllowlist) != 1 || cfg.Rules.GroupAllowlist[0] != "REPLACE_WITH_GROUP_ID" {
 		t.Fatalf("模板应带占位群号：%v", cfg.Rules.GroupAllowlist)
