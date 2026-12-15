@@ -2,17 +2,20 @@
 # 把 Swift 壳 + Go 引擎打成单个 .app，再压成一个 zip。
 #
 # 布局：
-#   群哨（预览）.app/Contents/MacOS/Qunshao          ← Swift 可执行
-#   群哨（预览）.app/Contents/Resources/qunshao-engine ← Go 引擎
+#   ${APP_NAME}.app/Contents/MacOS/Qunshao          ← Swift 可执行
+#   ${APP_NAME}.app/Contents/Resources/qunshao-engine ← Go 引擎
 #
-# 预览包用独立 CFBundleIdentifier 与显示名，可与旧「群哨.app」并存。
+# 预览包保持独立 CFBundleIdentifier；正式发布由调用方传 APP_NAME/BUNDLE_ID。
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$ROOT/.." && pwd)"
-VERSION="${VERSION:-0.0.0}"
+VERSION="${VERSION:-0.7.0}"
+APP_NAME="${APP_NAME:-群哨（预览）}"
+BUNDLE_ID="${BUNDLE_ID:-com.watsonagenda.qunshao.preview}"
 DIST="$ROOT/dist"
-APP="$DIST/群哨（预览）.app"
+ZIP_PATH="${ZIP_PATH:-$DIST/qunshao-macos-preview-arm64.zip}"
+APP="$DIST/$APP_NAME.app"
 ICON_PNG="${QUNSHAO_ICON_PNG:-$REPO_ROOT/packaging/macos/icon.png}"
 MAKE_ICNS="${QUNSHAO_MAKE_ICNS:-$REPO_ROOT/packaging/macos/make_icns.sh}"
 
@@ -48,9 +51,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>CFBundleName</key><string>群哨（预览）</string>
-	<key>CFBundleDisplayName</key><string>群哨（预览）</string>
-	<key>CFBundleIdentifier</key><string>com.watsonagenda.qunshao.preview</string>
+	<key>CFBundleName</key><string>${APP_NAME}</string>
+	<key>CFBundleDisplayName</key><string>${APP_NAME}</string>
+	<key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
 	<key>CFBundleExecutable</key><string>Qunshao</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
@@ -70,7 +73,6 @@ PLIST
 # ad-hoc 签名：未购开发者证书也能本地运行。
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
 
-ZIP="$DIST/qunshao-macos-preview-arm64.zip"
-rm -f "$ZIP"
-ditto -c -k --keepParent "$APP" "$ZIP"
-echo "已生成：$ZIP"
+	rm -f "$ZIP_PATH"
+	ditto -c -k --keepParent "$APP" "$ZIP_PATH"
+	echo "已生成：$ZIP_PATH"
