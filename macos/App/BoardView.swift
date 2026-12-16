@@ -484,6 +484,7 @@ struct BoardCardRow: View {
     let selected: Bool
     let onToggle: () -> Void
     let onReview: (Lane) -> Void
+    @State private var hovered = false
 
     var body: some View {
         DesignCard(isSelected: selected, isHovered: hovered) {
