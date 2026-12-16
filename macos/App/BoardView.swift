@@ -353,6 +353,7 @@ enum BoardLayout: String, CaseIterable, Identifiable {
 
 private let laneWidth: CGFloat = 300
 private let boardContentMaxWidth: CGFloat = 720
+private let laneAccentWidth: CGFloat = 3
 
 private struct GroupedBoardList: View {
     let board: BoardModel
@@ -488,20 +489,26 @@ struct BoardCardRow: View {
 
     var body: some View {
         DesignCard(isSelected: selected, isHovered: hovered) {
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                header
-                Text(card.text)
-                    .font(TypographyRole.body.font)
-                    .foregroundStyle(DesignColor.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .lineLimit(4)
-                    .textSelection(.enabled)
-                if let name = card.senderName, !name.isEmpty {
-                    Text("来源：\(name)")
-                        .font(TypographyRole.caption.font)
-                        .foregroundStyle(DesignColor.textSecondary)
+            HStack(alignment: .top, spacing: Spacing.m) {
+                RoundedRectangle(cornerRadius: Radius.control)
+                    .fill(DesignColor.accent)
+                    .frame(width: laneAccentWidth)
+
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    header
+                    Text(card.text)
+                        .font(TypographyRole.body.font)
+                        .foregroundStyle(DesignColor.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(4)
+                        .textSelection(.enabled)
+                    if let name = card.senderName, !name.isEmpty {
+                        Text("来源：\(name)")
+                            .font(TypographyRole.caption.font)
+                            .foregroundStyle(DesignColor.textSecondary)
+                    }
+                    judgement
                 }
-                judgement
             }
         }
         .overlay(alignment: .trailing) {
@@ -549,6 +556,9 @@ struct BoardCardRow: View {
                         Text(category)
                             .font(TypographyRole.caption.font)
                             .foregroundStyle(DesignColor.textSecondary)
+                            .padding(.horizontal, Spacing.s)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(DesignColor.separator.opacity(0.35)))
                     }
 
                     Spacer(minLength: 0)
