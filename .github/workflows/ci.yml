@@ -44,8 +44,18 @@ jobs:
           mv protocol/src/packages/napcat-shell/dist protocol-build-shell
           cd protocol-build-shell
           npm pkg delete devDependencies
+          cp package.json "$RUNNER_TEMP/protocol-shell-package.json"
+          node "$GITHUB_WORKSPACE/protocol/baseline/apply-shell-dependency-pins.mjs" \
+            "$GITHUB_WORKSPACE/protocol/baseline/shell-dependency-versions.json" \
+            "$PWD/package.json"
           npm install --omit=dev --no-audit --no-fund
-          rm package-lock.json
+          cp "$RUNNER_TEMP/protocol-shell-package.json" package.json
+          rm -f package-lock.json
+          # upload-artifact@v6 excludes hidden files by default; mirror that release boundary.
+          find . -mindepth 1 -name '.*' -prune -exec rm -rf -- {} +
+          test ! -e package-lock.json
+          test ! -e node_modules/.package-lock.json
+          test -z "$(find . -mindepth 1 -name '.*' -print -quit)"
       - name: verify-protocol-baseline
         run: |
           set -euo pipefail
@@ -90,6 +100,7 @@ jobs:
           retention-days: 7
 
   test:
+    needs: protocol-build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -128,6 +139,7 @@ jobs:
   swift-app:
     # macOS 原生壳：Swift 单测/构建 → 引擎打包 → 零残留冒烟；Go 契约夹具是共享合同门。
     # 三道门：Go 契约夹具 → Swift 单测/构建 → 真引擎零残留冒烟。
+    needs: protocol-build
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

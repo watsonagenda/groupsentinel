@@ -2,17 +2,19 @@
 
 ## 来源
 
-- 上游仓库：`https://github.com/MingTianSang/NapCatQQ`
-- 上游 commit：`ba0a53dd372dbc4c4bfc83cf7132997459605210`
+- 发布归档：`https://github.com/XingYunStar/NapCatQQ`
+- 上游 tag：`v4.18.42`
+- 上游 commit：`9335843246e3b7a17944861f3ac8731a259732c2`
 - 导入日期：2026-12-17
-- 下载方式：`gh api repos/MingTianSang/NapCatQQ/tarball/ba0a53dd372dbc4c4bfc83cf7132997459605210`
-- 归档 SHA-256：`a7facdb50ccb38bb23ae78a369d000f322d37fc81051b63a1abb4f9acaf4c0ce`
+- 下载方式：`gh api repos/XingYunStar/NapCatQQ/tarball/9335843246e3b7a17944861f3ac8731a259732c2`
+- 归档 SHA-256：`2fba95fb65e08b449c09c238b8a7da3a652f88b813e9a8ba8f299cf4b1c98b3b`
 
 ## 导入说明
 
 - 导入路径：`protocol/src/`，保持上游目录结构，不做择优拼接或重排。
 - 上游 `LICENSE` 已保留在 `protocol/src/LICENSE`，许可证原文见本文档末尾。
 - 导入 commit 不改动仓库内任何 Go / Swift 代码。
+- 首次导入误取了 `MingTianSang/NapCatQQ` 的 `ba0a53dd372dbc4c4bfc83cf7132997459605210`；经与 v4.18.42 发布产物核对，该提交比发布 tag 落后 9 个源码提交，无法复现基线，已整体对齐到精确的发布 commit。
 
 ## 排除清单
 
@@ -32,7 +34,7 @@
 
 | 日期 | 修改内容 | 对应 commit |
 | --- | --- | --- |
-| 2026-12-17 | 基线导入，无源码改动 | 本 commit |
+| 2026-12-17 | 精确对齐 v4.18.42 发布 tag 源码；无项目侧源码改动 | 本 commit |
 
 ## 许可证原文
 

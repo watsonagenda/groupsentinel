@@ -9,6 +9,7 @@ import {
   NTQQFlashApi,
   NTQQOnlineApi,
   NTQQDatabaseApi,
+  NTQQQzoneApi,
   NTQQQzonePublicApi,
 } from '@/napcat-core/apis';
 import { NTQQCollectionApi } from '@/napcat-core/apis/collection';
@@ -22,7 +23,7 @@ import {
 } from '@/napcat-core/wrapper';
 import { LogLevel, LogWrapper } from '@/napcat-core/helper/log';
 import { QQBasicInfoWrapper } from '@/napcat-core/helper/qq-basic-info';
-import { NapCatPathWrapper } from 'napcat-common/src/path';
+import { getQQDataDirOverride, NapCatPathWrapper } from 'napcat-common/src/path';
 import path from 'node:path';
 import fs from 'node:fs';
 import { hostname, systemName, systemVersion } from 'napcat-common/src/system';
@@ -172,6 +173,7 @@ export class NapCatCore {
       FlashApi: new NTQQFlashApi(this.context, this),
       OnlineApi: new NTQQOnlineApi(this.context, this),
       DatabaseApi: new NTQQDatabaseApi(this.context, this),
+      QzoneApi: new NTQQQzoneApi(this.context, this),
       QzonePublicApi: new NTQQQzonePublicApi(this.context, this),
     };
     container.bind(NapCatCore).toConstantValue(this);
@@ -238,6 +240,8 @@ export class NapCatCore {
   }
 
   get dataPath (): string {
+    const override = getQQDataDirOverride();
+    if (override) return override;
     let result = this.context.wrapper.NodeQQNTWrapperUtil.getNTUserDataInfoConfig();
     if (!result) {
       result = path.resolve(os.homedir(), './.config/QQ');
@@ -384,5 +388,6 @@ export interface StableNTApiWrapper {
   FlashApi: NTQQFlashApi,
   OnlineApi: NTQQOnlineApi,
   DatabaseApi: NTQQDatabaseApi,
+  QzoneApi: NTQQQzoneApi,
   QzonePublicApi: NTQQQzonePublicApi,
 }
