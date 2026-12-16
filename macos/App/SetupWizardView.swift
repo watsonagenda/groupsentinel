@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import QunshaoEngine
+import QunshaoDesign
 
 /// 首次启动向导：白名单 → 目标群/演练 → 模型 → 协议端令牌。
 /// 校验提示来自纯状态机；保存结果由服务端裁决。
@@ -34,18 +35,17 @@ struct SetupWizardView: View {
                     Text(stepTitle)
                 } footer: {
                     if let message = draft.validationMessage(for: draft.step) {
-                        Label(message, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                        StatusNotice(level: .warning, message: message)
                     } else {
                         Text(stepHint)
-                            .foregroundStyle(.secondary)
+                            .font(TypographyRole.caption.font)
+                            .foregroundStyle(DesignColor.textSecondary)
                     }
                 }
 
                 if let errorText {
                     Section {
-                        Label(errorText, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
+                        StatusNotice(level: .danger, message: errorText)
                     }
                 }
 
@@ -67,8 +67,8 @@ struct SetupWizardView: View {
                     }
                 } footer: {
                     Text("配置会保存到 config.overrides.yaml，重启引擎后生效。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.textSecondary)
                 }
             }
             .formStyle(.grouped)
@@ -99,18 +99,20 @@ struct SetupWizardView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
             ProgressView(value: Double(draft.step.rawValue + 1), total: Double(SetupWizardDraft.Step.allCases.count))
             HStack {
-                Text("首次启动配置").font(.title2.weight(.semibold))
+                Text("首次启动配置")
+                    .font(TypographyRole.title.font)
+                    .foregroundStyle(DesignColor.text)
                 Spacer()
                 Text("第 \(draft.step.rawValue + 1) 屏，共 4 屏")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(TypographyRole.body.font)
+                    .foregroundStyle(DesignColor.textSecondary)
             }
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 20)
+        .padding(.horizontal, Spacing.xxl)
+        .padding(.vertical, Spacing.xl)
     }
 
     @ViewBuilder
@@ -120,19 +122,27 @@ struct SetupWizardView: View {
             TextField("群号，逗号或换行分隔", text: $draft.allowGroupsText, axis: .vertical)
                 .lineLimit(1...4)
             Text("只监控这里列出的群；白名单外的群在任何层级都不会进入系统。")
+                .font(TypographyRole.body.font)
+                .foregroundStyle(DesignColor.textSecondary)
         case .sinkAndDryRun:
             TextField("只允许转发到这个群", text: $draft.sinkGroup)
             Toggle("先保持演练模式（推荐）", isOn: $draft.dryRun)
             Text("演练模式下判定只记录，不真正发到目标群。确认流程正常后再关闭演练。")
+                .font(TypographyRole.body.font)
+                .foregroundStyle(DesignColor.textSecondary)
         case .llm:
             LabeledContent("服务类型", value: "OpenAI 兼容")
             TextField("Base URL，例如 http://127.0.0.1:3425/v1", text: $draft.llmBaseURL)
             SecureField("API Key", text: $draft.llmAPIKey)
             TextField("模型名称", text: $draft.llmModel)
             Text("消息正文会发送到你配置的模型服务；如果模型在云端，就会离开本机。")
+                .font(TypographyRole.body.font)
+                .foregroundStyle(DesignColor.textSecondary)
         case .sourceAccessToken:
             SecureField("协议端访问令牌", text: $draft.sourceAccessToken)
             Text("这个令牌必须与协议端配置一致，用于引擎接收群消息。")
+                .font(TypographyRole.body.font)
+                .foregroundStyle(DesignColor.textSecondary)
             LabeledContent("协议端连接", value: model.connected ? "当前在线" : "保存并重启后检查")
             Button("查看当前连接状态") {
                 Task { await model.refreshStatus() }
@@ -191,25 +201,26 @@ struct SetupWizardView: View {
 
     private func savedPanel(_ ack: ConfigSaveAck) -> some View {
         ZStack {
-            Color(nsColor: .windowBackgroundColor)
-            VStack(spacing: 18) {
+            DesignColor.window
+            VStack(spacing: Spacing.xl) {
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 44))
-                    .foregroundStyle(.green)
+                    .font(TypographyRole.display.font)
+                    .foregroundStyle(NoticeLevel.success.color)
                     .accessibilityLabel("配置已保存")
                 Text("配置已保存")
-                    .font(.title2.weight(.semibold))
+                    .font(TypographyRole.title.font)
+                    .foregroundStyle(DesignColor.text)
                 if !ack.notice.isEmpty {
                     Text(ack.notice)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .font(TypographyRole.body.font)
+                        .foregroundStyle(DesignColor.textSecondary)
                         .multilineTextAlignment(.center)
                 }
                 Text("新配置需要重启引擎后生效。现在重启会短暂断开协议端连接。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(TypographyRole.body.font)
+                    .foregroundStyle(DesignColor.textSecondary)
                     .multilineTextAlignment(.center)
-                HStack(spacing: 12) {
+                HStack(spacing: Spacing.m) {
                     Button("稍后手动重启") {
                         onComplete(ack)
                     }
@@ -222,7 +233,7 @@ struct SetupWizardView: View {
                     .accessibilityIdentifier("setupWizard.restartNow")
                 }
             }
-            .padding(32)
+            .padding(Spacing.xxl)
             .frame(maxWidth: 440)
         }
     }

@@ -1,5 +1,6 @@
 import SwiftUI
 import QunshaoEngine
+import QunshaoDesign
 
 /// 独立待定页：直接读取服务端 `/cards?lane=defer`，不做本地二次筛选。
 struct DeferredView: View {
@@ -14,36 +15,31 @@ struct DeferredView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text("待定").font(.headline)
-                Text("模型拿不准的消息在这里等待人工裁决。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("刷新") { Task { await load() } }
-                    .disabled(loading)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            Divider()
             if let response {
                 if let message = failure.inlineMessage {
                     RefreshErrorBanner(message: message) { Task { await load() } }
                     Divider()
                 }
-                List(response.cards) { card in
-                    PendingCardRow(card: card) { lane in
-                        Task {
-                            do {
-                                _ = try await model.postReview(seq: card.seq, lane: lane)
-                                errorText = nil
-                                await load()
-                            } catch { errorText = error.localizedDescription }
+                if response.cards.isEmpty {
+                    emptyState
+                } else {
+                    List {
+                        ForEach(response.cards) { card in
+                            PendingCardRow(card: card) { lane in
+                                Task {
+                                    do {
+                                        _ = try await model.postReview(seq: card.seq, lane: lane)
+                                        errorText = nil
+                                        await load()
+                                    } catch { errorText = error.localizedDescription }
+                                }
+                            }
+                            .listRowBackground(DesignColor.surface)
                         }
                     }
-                    .listRowBackground(Color(nsColor: .controlBackgroundColor))
+                    .listStyle(.inset)
+                    .animation(Motion.snappy, value: response.cards.map(\.id))
                 }
-                .listStyle(.inset)
             } else if let message = failure.blockingMessage {
                 errorState(message)
             } else {
@@ -53,6 +49,19 @@ struct DeferredView: View {
         .task { await load() }
         .onReceive(NotificationCenter.default.publisher(for: .qunshaoEngineReady)) { _ in
             Task { await load() }
+        }
+        .navigationTitle("待定")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Task { await load() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help("刷新待定")
+                .accessibilityLabel("刷新待定")
+                .disabled(loading)
+            }
         }
     }
 
@@ -73,12 +82,23 @@ struct DeferredView: View {
     }
 
     private func errorState(_ message: String) -> some View {
-        VStack(spacing: 8) {
-            Text("待定页没能取到数据").font(.headline)
-            Text(message).font(.footnote).foregroundStyle(.secondary)
-            Button("重试") { Task { await load() } }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        UnavailableState(
+            systemImage: "wifi.exclamationmark",
+            title: "待定页没能取到数据",
+            message: message,
+            actionTitle: "重试",
+            action: { Task { await load() } }
+        )
+    }
+
+    private var emptyState: some View {
+        UnavailableState(
+            systemImage: "tray.full",
+            title: "没有待定消息",
+            message: "模型拿不准的消息会出现在这里。",
+            actionTitle: "刷新",
+            action: { Task { await load() } }
+        )
     }
 }
 
@@ -87,11 +107,15 @@ private struct PendingCardRow: View {
     let onReview: (Lane) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("#\(card.seq)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            HStack(spacing: Spacing.s) {
+                Text("#\(card.seq)")
+                    .font(TypographyRole.caption.font.weight(.semibold))
+                    .foregroundStyle(DesignColor.textSecondary)
                 if card.uncertain {
-                    Text("模型拿不准").font(.caption2).foregroundStyle(.orange)
+                    Text("模型拿不准")
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(NoticeLevel.warning.color)
                 }
                 Spacer()
                 Picker("改判", selection: Binding(
@@ -105,12 +129,18 @@ private struct PendingCardRow: View {
                 .labelsHidden()
                 .fixedSize()
             }
-            Text(card.text).font(.callout).textSelection(.enabled)
+            Text(card.text)
+                .font(TypographyRole.body.font)
+                .foregroundStyle(DesignColor.text)
+                .textSelection(.enabled)
             if let reason = card.reason, !reason.isEmpty {
-                Text("理由：\(reason)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                Text("理由：\(reason)")
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
+                    .textSelection(.enabled)
             }
         }
-        .padding(8)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .padding(Spacing.m)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.card))
     }
 }

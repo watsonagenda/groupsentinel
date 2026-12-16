@@ -1,31 +1,36 @@
 import SwiftUI
 import QunshaoEngine
+import QunshaoDesign
 
 /// 第 1 步的最小界面：引擎是否在线、版本、协议端连接、待定数。
 struct ContentView: View {
     @ObservedObject var model: EngineViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: 10, height: 10)
-                Text(statusText)
-                    .font(.headline)
-                Spacer()
+        VStack(alignment: .leading, spacing: Spacing.xl) {
+            LabeledContent("引擎") {
+                HStack(spacing: Spacing.s) {
+                    DesignStatusDot(level: statusLevel)
+                    Text(statusText)
+                        .font(TypographyRole.heading.font)
+                        .foregroundStyle(DesignColor.text)
+                }
+            }
+            HStack(spacing: Spacing.s) {
                 if !model.dryRun {
                     Text("演练已关闭")
-                        .font(.caption)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.orange.opacity(0.2))
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(NoticeLevel.warning.color)
+                        .padding(.horizontal, Spacing.s)
+                        .padding(.vertical, Spacing.xs)
+                        .background(Capsule().fill(NoticeLevel.warning.color.opacity(0.20)))
                         .clipShape(Capsule())
                 }
+                Spacer()
             }
 
             if case .running(let handshake) = model.state {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: Spacing.s) {
                     row("引擎版本", model.engineVersion.isEmpty ? handshake.version : model.engineVersion)
                     row("协议端", model.connected ? "在线" : "离线")
                     row("待定", "\(model.pending) 条")
@@ -34,10 +39,7 @@ struct ContentView: View {
             }
 
             if let error = model.lastError {
-                Text(error)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
+                StatusNotice(level: .danger, message: error)
             }
 
             if case .exited(let code) = model.state {
@@ -63,7 +65,7 @@ struct ContentView: View {
                 }
             }
         }
-        .padding(24)
+        .padding(Spacing.xxl)
     }
 
     private var isRunning: Bool {
@@ -71,11 +73,11 @@ struct ContentView: View {
         return false
     }
 
-    private var statusColor: Color {
+    private var statusLevel: NoticeLevel {
         switch model.state {
-        case .running: return model.connected ? .green : .yellow
-        case .starting, .idle: return .gray
-        case .exited, .failed: return .red
+        case .running: return model.connected ? .success : .warning
+        case .starting, .idle: return .info
+        case .exited, .failed: return .danger
         }
     }
 
@@ -90,51 +92,34 @@ struct ContentView: View {
     }
 
     private func row(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
             Text(title)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DesignColor.textSecondary)
                 .frame(width: 72, alignment: .leading)
             Text(value)
+                .foregroundStyle(DesignColor.text)
                 .textSelection(.enabled)
         }
-        .font(.callout)
+        .font(TypographyRole.body.font)
     }
 
     /// 引擎退出 / 启动失败的醒目提示。
     /// 光写「退出码 N」对用户没用，要说清发生了什么、后果、下一步。
     private func exitNotice(for info: EngineExitInfo) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                Text(info.title)
-                    .font(.headline)
-                    .foregroundStyle(.red)
-                Spacer()
-            }
-            Text(info.detail)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-            if !info.actions.isEmpty {
-                HStack(spacing: 8) {
-                    if info.actions.contains(.restart) {
-                        Button("重启引擎") { model.restart() }
-                            .controlSize(.small)
-                    }
-                    if info.actions.contains(.openLog) {
-                        Button("查看引擎日志") { openEngineLog() }
-                            .controlSize(.small)
-                            .disabled(!engineLogExists)
-                    }
-                }
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            StatusNotice(
+                level: .danger,
+                title: info.title,
+                message: info.detail,
+                actionTitle: info.actions.contains(.openLog) ? "查看引擎日志" : nil,
+                action: info.actions.contains(.openLog) ? { openEngineLog() } : nil
+            )
+            if info.actions.contains(.restart) {
+                Button("重启引擎") { model.restart() }
+                    .controlSize(.small)
             }
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.red.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     /// 在 Finder 里定位引擎日志，用户能直接拖给 Claude/Codex 看。
@@ -150,18 +135,18 @@ struct ContentView: View {
     /// 配置目录那一行：路径可复制，并给一个「在 Finder 中打开」的按钮。
     /// 首次启动引导拍板前，这是用户找到 config.yaml 的主要途径。
     private func configDirectoryRow(_ dir: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
             Text("配置目录")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DesignColor.textSecondary)
                 .frame(width: 72, alignment: .leading)
             Text(dir)
                 .textSelection(.enabled)
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.s)
             Button {
                 openConfigDirectory(dir)
             } label: {
                 Image(systemName: "folder")
-                    .font(.callout)
+                    .font(TypographyRole.body.font)
             }
             .buttonStyle(.borderless)
             .help("在 Finder 中打开配置目录（config.yaml 在这里）")
@@ -170,7 +155,7 @@ struct ContentView: View {
             .accessibilityLabel("在 Finder 中打开配置目录")
             .disabled(dir.isEmpty)
         }
-        .font(.callout)
+        .font(TypographyRole.body.font)
     }
 
     /// 在 Finder 里定位并选中 config.yaml（若已生成），否则打开目录本身。

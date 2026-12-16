@@ -1,5 +1,6 @@
 import SwiftUI
 import QunshaoEngine
+import QunshaoDesign
 
 /// 独立日报页：预览由服务端生成，壳不聚合消息。
 struct DigestView: View {
@@ -15,35 +16,24 @@ struct DigestView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text("日报").font(.headline)
-                Spacer()
-                Picker("范围", selection: $hours) {
-                    Text("24 小时").tag(24)
-                    Text("7 天").tag(24 * 7)
-                    Text("30 天").tag(24 * 30)
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-                Button("刷新") { Task { await load() } }
-                    .disabled(loading)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            Divider()
             if let digest {
                 if let message = failure.inlineMessage {
                     RefreshErrorBanner(message: message) { Task { await load() } }
                     Divider()
                 }
-                ScrollView {
-                    Text(digest.text.isEmpty ? "这个范围还没有日报内容。" : digest.text)
-                        .font(.callout)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(20)
+                if digest.text.isEmpty {
+                    emptyState
+                } else {
+                    ScrollView {
+                        Text(digest.text)
+                            .font(TypographyRole.body.font)
+                            .foregroundStyle(DesignColor.text)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: 720, alignment: .center)
+                            .padding(.vertical, Spacing.xl)
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .background(Color(nsColor: .controlBackgroundColor))
             } else if let message = failure.blockingMessage {
                 errorState(message)
             } else {
@@ -54,6 +44,28 @@ struct DigestView: View {
         .task(id: hours) { await load() }
         .onReceive(NotificationCenter.default.publisher(for: .qunshaoEngineReady)) { _ in
             Task { await load() }
+        }
+        .navigationTitle("日报")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Picker("范围", selection: $hours) {
+                    Text("24 小时").tag(24)
+                    Text("7 天").tag(24 * 7)
+                    Text("30 天").tag(24 * 30)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+
+                Button {
+                    Task { await load() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help("刷新日报")
+                .accessibilityLabel("刷新日报")
+                .disabled(loading)
+            }
         }
     }
 
@@ -69,11 +81,22 @@ struct DigestView: View {
     }
 
     private func errorState(_ message: String) -> some View {
-        VStack(spacing: 8) {
-            Text("日报没能取到数据").font(.headline)
-            Text(message).font(.footnote).foregroundStyle(.secondary)
-            Button("重试") { Task { await load() } }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        UnavailableState(
+            systemImage: "wifi.exclamationmark",
+            title: "日报没能取到数据",
+            message: message,
+            actionTitle: "重试",
+            action: { Task { await load() } }
+        )
+    }
+
+    private var emptyState: some View {
+        UnavailableState(
+            systemImage: "doc.text",
+            title: "这个范围还没有日报内容",
+            message: "生成后可在此预览。",
+            actionTitle: "刷新",
+            action: { Task { await load() } }
+        )
     }
 }
