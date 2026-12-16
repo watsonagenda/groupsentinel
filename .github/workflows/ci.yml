@@ -17,6 +17,20 @@ jobs:
         run: go mod tidy
       - name: build
         run: go build ./...
+      - name: cross-build-release-targets
+        run: |
+          set -euo pipefail
+          for target in linux/amd64 linux/arm64 windows/amd64 darwin/arm64; do
+            goos="${target%/*}"
+            goarch="${target#*/}"
+            suffix=""
+            if [ "$goos" = "windows" ]; then
+              suffix=".exe"
+            fi
+            echo "building ${goos}/${goarch}"
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
+              go build -trimpath -o "/tmp/qunshao-${goos}-${goarch}${suffix}" ./cmd/qunshao
+          done
       - name: vet
         run: go vet ./...
       - name: js-syntax
