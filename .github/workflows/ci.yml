@@ -45,6 +45,7 @@ jobs:
   swift-app:
     # macOS 原生壳：Swift 单测/构建 → 引擎打包 → 零残留冒烟；Go 契约夹具是共享合同门。
     # 三道门：Go 契约夹具 → Swift 单测/构建 → 真引擎零残留冒烟。
+    # 迁移基线红灯期间保留预览包：后续步骤在上传后仍执行，job 仍如实失败；Task 8 全绿后可恢复默认依赖链。
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,6 +65,7 @@ jobs:
       - name: swift-test
         working-directory: macos
         run: swift test
+        # 硬门：红灯必须让 job failure，但打包链继续产出真机走查预览包。
       - name: upload-contract-fixtures
         if: always()
         uses: actions/upload-artifact@v4
@@ -72,17 +74,21 @@ jobs:
           path: internal/webui/testdata/contract/*.json
           retention-days: 7
       - name: swift-build
+        if: always()
         working-directory: macos
         run: swift build -c release
       - name: build-engine
+        if: always()
         env:
           CGO_ENABLED: "0"
           GOOS: darwin
           GOARCH: arm64
         run: go build -trimpath -ldflags="-s -w" -o macos/.build/qunshao-engine ./cmd/qunshao
       - name: generate-icon
+        if: always()
         run: python3 -I packaging/macos/gen_icon.py
       - name: package-app
+        if: always()
         env:
           VERSION: "0.7.0"
         run: |
@@ -95,10 +101,12 @@ jobs:
           unzip -Z1 macos/dist/qunshao-macos-preview-arm64.zip | LC_ALL=C grep -q "AppIcon.icns" || { echo "zip 里缺少 AppIcon.icns" >&2; unzip -Z1 macos/dist/qunshao-macos-preview-arm64.zip | tail -20 >&2; exit 1; }
           ls -la macos/dist
       - name: zero-residue-smoke
+        if: always()
         run: |
           chmod +x macos/scripts/e2e_smoke.sh
           macos/scripts/e2e_smoke.sh
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: qunshao-macos-arm64
           path: macos/dist/*.zip
