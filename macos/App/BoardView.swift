@@ -489,27 +489,27 @@ struct BoardCardRow: View {
 
     var body: some View {
         DesignCard(isSelected: selected, isHovered: hovered) {
-            HStack(alignment: .top, spacing: Spacing.m) {
-                RoundedRectangle(cornerRadius: Radius.control)
-                    .fill(DesignColor.accent)
-                    .frame(width: laneAccentWidth)
-
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    header
-                    Text(card.text)
-                        .font(TypographyRole.body.font)
-                        .foregroundStyle(DesignColor.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .lineLimit(4)
-                        .textSelection(.enabled)
-                    if let name = card.senderName, !name.isEmpty {
-                        Text("来源：\(name)")
-                            .font(TypographyRole.caption.font)
-                            .foregroundStyle(DesignColor.textSecondary)
-                    }
-                    judgement
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                header
+                Text(card.text)
+                    .font(TypographyRole.body.font)
+                    .foregroundStyle(DesignColor.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(4)
+                    .textSelection(.enabled)
+                if let name = card.senderName, !name.isEmpty {
+                    Text("来源：\(name)")
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.textSecondary)
                 }
+                judgement
             }
+        }
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: Radius.control)
+                .fill(DesignColor.accent)
+                .frame(width: laneAccentWidth)
+                .padding(.vertical, Spacing.s)
         }
         .overlay(alignment: .trailing) {
             actions

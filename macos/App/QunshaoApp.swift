@@ -66,6 +66,7 @@ struct QunshaoApp: App {
                     sidebarContent
                 }
                 .background(DesignColor.window)
+        .toolbarBackground(.visible, for: .windowToolbar)
                 .frame(minWidth: 620)
             }
             .navigationSplitViewStyle(.balanced)

@@ -48,12 +48,21 @@ struct SettingsView: View {
         Form {
             Section {
                 LabeledContent("监控群（白名单）") {
-                    TextField("群号，逗号或换行分隔", text: $allowGroupsText, axis: .vertical)
+                    TextField(
+                        "",
+                        text: $allowGroupsText,
+                        prompt: Text("群号，逗号或换行分隔").font(TypographyRole.caption.font),
+                        axis: .vertical
+                    )
                         .lineLimit(1...4)
                         .frame(minWidth: 240)
                 }
                 LabeledContent("唯一目标群号") {
-                    TextField("只允许转发到这个群", text: $sinkGroup)
+                    TextField(
+                        "",
+                        text: $sinkGroup,
+                        prompt: Text("只允许转发到这个群").font(TypographyRole.caption.font)
+                    )
                         .frame(width: 160)
                 }
                 Toggle("演练模式（dry_run）：判定只记录，不真正发到目标群", isOn: $dryRun)
