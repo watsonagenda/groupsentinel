@@ -329,11 +329,11 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 		token := strings.TrimSpace(*req.SourceAccessToken)
 		if token != "" {
 			if config.IsAccessTokenPlaceholder(token) {
-				writeErr(w, http.StatusBadRequest, "协议端访问令牌仍是模板占位符，请替换为真实令牌")
+				writeErr(w, http.StatusBadRequest, "消息收发端访问令牌仍是模板占位符，请替换为真实令牌")
 				return
 			}
 			if len(token) < 8 || len(token) > 256 || strings.ContainsAny(token, " \t\r\n") {
-				writeErr(w, http.StatusBadRequest, "协议端访问令牌需为 8–256 个非空白字符")
+				writeErr(w, http.StatusBadRequest, "消息收发端访问令牌需为 8–256 个非空白字符")
 				return
 			}
 			ensureSource(ov).AccessToken = &token
