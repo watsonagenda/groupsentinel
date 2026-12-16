@@ -66,6 +66,7 @@ struct ContentView: View {
             }
         }
         .padding(Spacing.xxl)
+        .navigationTitle("引擎")
     }
 
     private var isRunning: Bool {

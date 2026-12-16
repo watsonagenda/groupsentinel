@@ -115,7 +115,21 @@ struct QunshaoApp: App {
 
     private func sidebarRow(_ item: AppSidebar) -> some View {
         NavigationLink(value: item) {
-            Label(item.title, systemImage: item.image)
+            if item == .deferred {
+                HStack {
+                    Label(item.title, systemImage: item.image)
+                    Spacer(minLength: Spacing.s)
+                    Text("\(model.pending)")
+                        .font(TypographyRole.caption.font.monospacedDigit())
+                        .foregroundStyle(NoticeLevel.warning.color)
+                        .padding(.horizontal, Spacing.s)
+                        .padding(.vertical, Spacing.xs / 2)
+                        .background(Capsule().fill(NoticeLevel.warning.color.opacity(0.15)))
+                        .accessibilityLabel("\(model.pending) 条待定")
+                }
+            } else {
+                Label(item.title, systemImage: item.image)
+            }
         }
     }
 

@@ -165,6 +165,7 @@ struct SettingsView: View {
                 secondaryButton: .destructive(Text("确认")) { Task { await runConfirmed(req.action) } }
             )
         }
+        .navigationTitle("设置")
     }
 
     private func load() async {

@@ -34,7 +34,7 @@ struct DeferredView: View {
                                     } catch { errorText = error.localizedDescription }
                                 }
                             }
-                            .listRowBackground(DesignColor.surface)
+                            .listRowBackground(Color.clear)
                         }
                     }
                     .listStyle(.inset)
@@ -141,6 +141,10 @@ private struct PendingCardRow: View {
             }
         }
         .padding(Spacing.m)
+        .background(
+            RoundedRectangle(cornerRadius: Radius.card)
+                .fill(DesignColor.surface)
+        )
         .clipShape(RoundedRectangle(cornerRadius: Radius.card))
     }
 }
