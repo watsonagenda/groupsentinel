@@ -44,6 +44,8 @@ jobs:
             cp "$f" "/tmp/check-$(basename "$f" .js).mjs"
             node --check "/tmp/check-$(basename "$f" .js).mjs"
           done
+      - name: msgengine-diagnostics
+        run: go test ./internal/msgengine -v -race -count=1
       - name: test
         run: go test ./... -race -count=1
 
