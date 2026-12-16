@@ -1,5 +1,6 @@
 import SwiftUI
 import QunshaoEngine
+import QunshaoDesign
 
 /// 设置（第 3 步）：监控群、唯一目标群、演练开关、采样参数、画像。
 /// 保存写入 config.overrides.yaml，重启后生效（与网页面板一致）。
@@ -18,6 +19,7 @@ struct SettingsView: View {
     @State private var savedProfile: String?
     @State private var notice: String?
     @State private var errorText: String?
+    @State private var saveSucceeded = UUID()
     @State private var confirmRequest: ConfirmRequest?
 
     private struct ConfirmRequest: Identifiable {
@@ -107,7 +109,15 @@ struct SettingsView: View {
             }
 
             HStack {
-                Button("保存设置") { Task { await save() } }
+                Button {
+                    Task { await save() }
+                } label: {
+                    HStack {
+                        Text("保存设置")
+                        Image(systemName: "checkmark.circle.fill")
+                            .symbolEffect(.bounce, value: saveSucceeded)
+                    }
+                }
                 Spacer()
                 Button("返回看板") {
                     NotificationCenter.default.post(
@@ -124,6 +134,13 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .safeAreaInset(edge: .bottom, spacing: Spacing.s) {
+            if let notice {
+                StatusNotice(level: .success, message: notice)
+                    .padding(.horizontal, Spacing.l)
+                    .padding(.vertical, Spacing.m)
+            }
+        }
         .task { await load() }
         .onReceive(NotificationCenter.default.publisher(for: .qunshaoEngineReady)) { _ in
             Task { await load() }
@@ -184,6 +201,7 @@ struct SettingsView: View {
             notice = [ack.notice, "已保存到 config.overrides.yaml，重启 qunshao 后生效。"]
                 .filter { !$0.isEmpty }
                 .joined(separator: "\n")
+            saveSucceeded = UUID()
             errorText = nil
         } catch let e as EngineClientError {
             if case .needsConfirmation(let code, let message) = e {
