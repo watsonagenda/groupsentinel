@@ -27,9 +27,17 @@ final class AppUIReplacementTests: XCTestCase {
     }
 
     private static func appSources() throws -> String {
-        var url = URL(fileURLWithPath: #filePath)
-        for _ in 0..<4 { url = url.deletingLastPathComponent() }
-        let app = url.appendingPathComponent("App")
+        // 不依赖目录层级深度：从测试文件向上找到含 App 源码目录的包根。
+        var url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        var app = url.appendingPathComponent("App")
+        while !FileManager.default.fileExists(atPath: app.path) {
+            let parent = url.deletingLastPathComponent()
+            if parent.path == url.path {
+                throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: app.path])
+            }
+            url = parent
+            app = url.appendingPathComponent("App")
+        }
         let files = try FileManager.default.contentsOfDirectory(at: app, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "swift" }
         return try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
