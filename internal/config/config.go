@@ -499,7 +499,7 @@ func (c *Config) missingForSetup() []string {
 		out = append(out, "sink.group_id：唯一的目标群")
 	}
 	if !AccessTokenConfigured(c.Source.AccessToken) {
-		out = append(out, "source.access_token：消息收发端访问令牌")
+		out = append(out, "source.access_token：协议端访问令牌")
 	}
 	if c.LLM.Provider != "off" && (c.LLM.BaseURL == "" || !LLMKeyConfigured(c.LLM.APIKey) || c.LLM.Model == "") {
 		out = append(out, "llm：分类模型配置（base_url / api_key / model）")

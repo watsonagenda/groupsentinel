@@ -235,7 +235,7 @@ func TestLoadForSetupTreatsAccessTokenPlaceholderVariantsAsMissing(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := "source.access_token：消息收发端访问令牌"
+		want := "source.access_token：协议端访问令牌"
 		found := false
 		for _, m := range missing {
 			if m == want {
