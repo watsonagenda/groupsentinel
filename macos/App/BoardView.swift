@@ -223,8 +223,8 @@ struct BoardView: View {
                 Text("日报（\(digest.hours) 小时）预览")
             }
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .font(TypographyRole.caption.font)
+        .foregroundStyle(DesignColor.textSecondary)
         .padding(.horizontal, Spacing.l)
         .padding(.vertical, Spacing.s)
     }
@@ -366,6 +366,10 @@ private struct GroupedBoardList: View {
                 ForEach(BoardModel.laneOrder, id: \.self) { lane in
                     VStack(alignment: .leading, spacing: Spacing.m) {
                         HStack(spacing: Spacing.s) {
+                            Circle()
+                                .fill(lane.boardColor)
+                                .frame(width: Spacing.s, height: Spacing.s)
+                                .accessibilityHidden(true)
                             Text(LaneText.name(lane))
                                 .font(TypographyRole.title.font)
                                 .foregroundStyle(DesignColor.text)
@@ -427,6 +431,10 @@ private struct HorizontalBoardLanes: View {
                 ForEach(BoardModel.laneOrder, id: \.self) { lane in
                     VStack(alignment: .leading, spacing: Spacing.m) {
                         HStack(spacing: Spacing.s) {
+                            Circle()
+                                .fill(lane.boardColor)
+                                .frame(width: Spacing.s, height: Spacing.s)
+                                .accessibilityHidden(true)
                             Text(LaneText.name(lane))
                                 .font(TypographyRole.heading.font)
                             Text("\(board.count(in: lane))")
@@ -507,7 +515,7 @@ struct BoardCardRow: View {
         }
         .overlay(alignment: .leading) {
             RoundedRectangle(cornerRadius: Radius.control)
-                .fill(DesignColor.accent)
+                .fill(card.lane.boardColor)
                 .frame(width: laneAccentWidth)
                 .padding(.vertical, Spacing.s)
         }
@@ -534,10 +542,20 @@ struct BoardCardRow: View {
             Text("\(card.seq)")
                 .font(TypographyRole.caption.font.weight(.semibold).monospacedDigit())
                 .foregroundStyle(DesignColor.textSecondary)
+            if card.ts > 0 {
+                Text(
+                    Date(timeIntervalSince1970: TimeInterval(card.ts)),
+                    format: .dateTime.month(.twoDigits).day(.twoDigits).hour().minute()
+                )
+                    .font(TypographyRole.caption.font.monospacedDigit())
+                    .foregroundStyle(DesignColor.textTertiary)
+                    .lineLimit(1)
+            }
             if card.atMe {
                 Text("你有被 @")
                     .font(TypographyRole.caption.font)
                     .foregroundStyle(NoticeLevel.info.color)
+                    .fixedSize(horizontal: true, vertical: false)
             }
 
             Spacer(minLength: 0)
@@ -555,10 +573,10 @@ struct BoardCardRow: View {
                     if let category = card.category, !category.isEmpty {
                         Text(category)
                             .font(TypographyRole.caption.font)
-                            .foregroundStyle(DesignColor.textSecondary)
+                            .foregroundStyle(card.lane.boardColor)
                             .padding(.horizontal, Spacing.s)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(DesignColor.separator.opacity(0.35)))
+                            .padding(.vertical, Spacing.xs / 2)
+                            .background(Capsule().fill(card.lane.boardColor.opacity(0.15)))
                     }
 
                     Spacer(minLength: 0)
@@ -576,6 +594,9 @@ struct BoardCardRow: View {
                     Text("模型拿不准，请人工确认")
                         .font(TypographyRole.caption.font.weight(.medium))
                         .foregroundStyle(NoticeLevel.warning.color)
+                        .padding(.horizontal, Spacing.s)
+                        .padding(.vertical, Spacing.xs / 2)
+                        .background(Capsule().fill(NoticeLevel.warning.color.opacity(0.15)))
                 }
             }
         }
@@ -595,5 +616,16 @@ struct BoardCardRow: View {
         .fixedSize()
         .help("把这条改判到别的泳道")
         .accessibilityLabel("改判消息 \(card.seq)")
+    }
+}
+
+private extension Lane {
+    var boardColor: Color {
+        switch self {
+        case .forward: return DesignColor.laneForward
+        case .digest: return DesignColor.laneDigest
+        case .deferred: return DesignColor.laneDeferred
+        case .ignore: return DesignColor.laneIgnored
+        }
     }
 }

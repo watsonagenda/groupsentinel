@@ -7,6 +7,21 @@ final class AppUIReplacementTests: XCTestCase {
 
         for forbidden in [
             ".font(.system(size:",
+            ".font(.largeTitle",
+            ".font(.title",
+            ".font(.headline",
+            ".font(.subheadline",
+            ".font(.body",
+            ".font(.footnote",
+            ".font(.caption",
+            ".font(.callout",
+            ".font(.monospaced",
+            ".foregroundStyle(.primary)",
+            ".foregroundStyle(.secondary)",
+            ".foregroundStyle(.tertiary)",
+            ".foregroundColor(.primary)",
+            ".foregroundColor(.secondary)",
+            ".foregroundColor(.tertiary)",
             "Color.blue", "Color.green", "Color.orange", "Color.red",
             "Color.yellow", "Color.gray", "Color.black", "Color.white",
             "Color(nsColor:", "Color.secondary"

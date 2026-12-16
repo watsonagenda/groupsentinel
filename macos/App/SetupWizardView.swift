@@ -33,6 +33,7 @@ struct SetupWizardView: View {
                     wizardBody
                 } header: {
                     Text(stepTitle)
+                        .font(TypographyRole.heading.font)
                 } footer: {
                     if let message = draft.validationMessage(for: draft.step) {
                         StatusNotice(level: .warning, message: message)
@@ -115,6 +116,7 @@ struct SetupWizardView: View {
         .padding(.vertical, Spacing.xl)
     }
 
+    // 各步骤保留为独立的 Form 行，行距由 macOS 分组表单原生提供。
     @ViewBuilder
     private var wizardBody: some View {
         switch draft.step {

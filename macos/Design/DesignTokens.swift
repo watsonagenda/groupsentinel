@@ -63,6 +63,10 @@ public enum DesignColor {
     public static let success = Color(nsColor: .systemGreen)
     public static let warning = Color(nsColor: .systemOrange)
     public static let danger = Color(nsColor: .systemRed)
+    public static let laneForward = Color(nsColor: .systemOrange)
+    public static let laneDigest = Color(nsColor: .systemBlue)
+    public static let laneDeferred = Color(nsColor: .systemPurple)
+    public static let laneIgnored = Color(nsColor: .systemGray)
     public static let shadow = Color(nsColor: .shadowColor)
 }
 

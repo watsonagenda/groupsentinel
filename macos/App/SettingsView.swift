@@ -68,6 +68,7 @@ struct SettingsView: View {
                 Toggle("演练模式（dry_run）：判定只记录，不真正发到目标群", isOn: $dryRun)
             } header: {
                 Text("定向监测：只监控上面列出的群，只转发到唯一一个目标群。")
+                    .font(TypographyRole.heading.font)
             }
 
             Section {
@@ -82,17 +83,18 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("采样训练")
+                    .font(TypographyRole.heading.font)
             }
 
             Section {
                 if let savedProfile {
                     Text(savedProfile.isEmpty ? "生成画像已清空（当前使用 config.yaml 的基础兴趣描述）"
                                              : "当前画像：\(savedProfile.prefix(60))…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.textSecondary)
                 }
                 TextEditor(text: $profileText)
-                    .font(.callout)
+                    .font(TypographyRole.body.font)
                     .frame(minHeight: 96)
                 HStack {
                     Button("保存画像") { Task { await saveProfile() } }
@@ -100,10 +102,11 @@ struct SettingsView: View {
                 }
             } header: {
                 Text("个人画像")
+                    .font(TypographyRole.heading.font)
             } footer: {
                 Text("画像会随每次判定发送给你配置的模型服务（如果模型在云端，就会离开本机）。清空后回退到 config.yaml 的基础兴趣描述。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
             }
 
             HStack {
@@ -126,8 +129,8 @@ struct SettingsView: View {
                 }
                 if let cfg {
                     Text("面板 \(cfg.webUIHost):\(cfg.webUIPort) ｜ 模型 \(cfg.llm.provider)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.textSecondary)
                 }
             }
         }
