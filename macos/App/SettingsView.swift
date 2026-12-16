@@ -19,6 +19,8 @@ struct SettingsView: View {
     @State private var notice: String?
     @State private var errorText: String?
     @State private var confirmRequest: ConfirmRequest?
+    @State private var restoreRunning = false
+    @State private var restoreConfirmVisible = false
 
     private struct ConfirmRequest: Identifiable {
         let id = UUID()
@@ -95,6 +97,28 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section {
+                HStack {
+                    Button("还原 QQ", role: .destructive) {
+                        restoreConfirmVisible = true
+                    }
+                    .disabled(restoreRunning)
+                    if restoreRunning {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("正在还原 QQ…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("消息引擎")
+            } footer: {
+                Text("还原 QQ 会恢复 QQ 自身启动方式，并删除群哨消息引擎文件。群哨消息引擎将停止收发消息。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             if let notice {
                 LabeledContent("提示") { Text(notice).font(.caption) }
             }
@@ -135,6 +159,18 @@ struct SettingsView: View {
                 primaryButton: .cancel { confirmRequest = nil },
                 secondaryButton: .destructive(Text("确认")) { Task { await runConfirmed(req.action) } }
             )
+        }
+        .confirmationDialog(
+            "确定要还原 QQ 吗？",
+            isPresented: $restoreConfirmVisible,
+            titleVisibility: .visible
+        ) {
+            Button("还原 QQ", role: .destructive) {
+                Task { await restoreQQ() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("群哨消息引擎文件会被删除，消息将停止收发。")
         }
     }
 
@@ -237,5 +273,18 @@ struct SettingsView: View {
         } catch {
             errorText = error.localizedDescription
         }
+    }
+
+    private func restoreQQ() async {
+        restoreRunning = true
+        notice = nil
+        errorText = nil
+        do {
+            try await model.restoreQQ()
+            notice = "QQ 入口已还原，消息引擎文件已删除。"
+        } catch {
+            errorText = error.localizedDescription
+        }
+        restoreRunning = false
     }
 }

@@ -1,0 +1,58 @@
+import XCTest
+@testable import QunshaoEngine
+
+/// 「还原 QQ」必须直接调用受控引擎命令：不经过 shell，也不新增其他能力。
+final class RestoreQQTests: XCTestCase {
+    private var tempDir: URL!
+
+    override func setUpWithError() throws {
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qunshao-restore-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    private func makeFakeEngine(_ body: String) throws -> URL {
+        let url = tempDir.appendingPathComponent("fake-engine")
+        try ("#!/bin/sh\n" + body).write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        return url
+    }
+
+    func testRestoreRunsControlledCommandAndReturnsEngineOutput() async throws {
+        let argsFile = tempDir.appendingPathComponent("args.txt")
+        try "".write(to: argsFile, atomically: true, encoding: .utf8)
+        let script = try makeFakeEngine(#"""
+        printf '%s\n' "$*" >> "\#(argsFile.path)"
+        echo "QQ 入口已还原，消息引擎文件已删除"
+        """#)
+
+        let action = try XCTUnwrap(
+            RestoreQQAction(binaryURL: script, workingDirectory: tempDir)
+        )
+        let output = try await action.run()
+        XCTAssertEqual(output, "QQ 入口已还原，消息引擎文件已删除")
+        XCTAssertEqual((try String(contentsOf: argsFile, encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines),
+                       "msgengine-restore")
+    }
+
+    func testRestoreSurfacesEngineErrorText() async throws {
+        let script = try makeFakeEngine("echo 引擎还原失败 >&2; exit 1")
+        let action = try XCTUnwrap(
+            RestoreQQAction(binaryURL: script, workingDirectory: tempDir)
+        )
+        do {
+            _ = try await action.run()
+            XCTFail("非零退出必须抛错")
+        } catch let error as RestoreQQError {
+            XCTAssertEqual(error.localizedDescription, "引擎还原失败")
+        }
+    }
+
+    func testEmptyWorkingDirectoryIsRejected() throws {
+        XCTAssertNil(RestoreQQAction(binaryURL: tempDir, workingDirectory: URL(fileURLWithPath: "")))
+    }
+}

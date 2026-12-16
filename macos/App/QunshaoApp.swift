@@ -243,6 +243,65 @@ final class EngineRuntime {
     }
 }
 
+/// 还原 QQ 只允许走随应用打包的受控引擎二进制；不经过 shell。
+struct RestoreQQAction: @unchecked Sendable {
+    private let binaryURL: URL
+    private let workingDirectory: URL
+
+    init?(binaryURL: URL?, workingDirectory: URL) {
+        guard let binaryURL, !workingDirectory.isEmpty else { return nil }
+        self.binaryURL = binaryURL
+        self.workingDirectory = workingDirectory
+    }
+
+    func run() async throws -> String {
+        let process = Process()
+        process.executableURL = binaryURL
+        process.arguments = ["msgengine-restore"]
+        process.currentDirectoryURL = workingDirectory
+        process.standardInput = FileHandle.nullDevice
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+        try process.run()
+
+        do {
+            let stdout = try String(
+                contentsOf: stdoutPipe.fileHandleForReading.readDataToEndOfFile(),
+                encoding: .utf8
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            let stderr = try String(
+                contentsOf: stderrPipe.fileHandleForReading.readDataToEndOfFile(),
+                encoding: .utf8
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            process.waitUntilExit()
+
+            guard process.terminationStatus == 0 else {
+                throw RestoreQQError.failed(stderr.isEmpty ? stdout : stderr)
+            }
+            return stdout.isEmpty ? "QQ 入口已还原" : stdout
+        } catch {
+            if process.isRunning {
+                process.terminate()
+            }
+            throw error
+        }
+    }
+}
+
+enum RestoreQQError: LocalizedError {
+    case failed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .failed(let message):
+            return message.isEmpty ? "还原 QQ 失败" : message
+        }
+    }
+}
+
 @MainActor
 final class EngineViewModel: ObservableObject {
     @Published private(set) var state: EngineState = .idle
@@ -420,6 +479,35 @@ final class EngineViewModel: ObservableObject {
     func postConfig(_ req: ConfigPutRequest) async throws -> ConfigSaveAck {
         guard let client else { throw EngineClientError.unauthorized }
         return try await client.postConfig(req)
+    }
+
+    /// 调用引擎命令还原 QQ 入口；不新增任何消息或配置能力。
+    func restoreQQ() async throws {
+        guard let binary = EngineDiscovery.locate() else {
+            throw RestoreQQError.failed("找不到 qunshao-engine（应随 .app 打包在 Contents/Resources）")
+        }
+        guard let action = RestoreQQAction(
+            binaryURL: binary,
+            workingDirectory: effectiveWorkingDirectory
+        ) else {
+            throw RestoreQQError.failed("找不到可用的配置目录")
+        }
+        _ = try await action.run()
+        await refreshStatus()
+    }
+
+    private var effectiveWorkingDirectory: URL {
+        let environmentDirectory = ProcessInfo.processInfo.environment["QUNSHAO_CONFIG_DIR"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !environmentDirectory.isEmpty {
+            return URL(fileURLWithPath: environmentDirectory)
+        }
+        let configured = configDirectory
+        if !configured.isEmpty {
+            return URL(fileURLWithPath: configured)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("qunshao")
     }
 
     // MARK: - 训练 / 分析 / 规则 / 助理（第 4 步）
