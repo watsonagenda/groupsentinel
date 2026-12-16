@@ -11,6 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       MSGENGINE_VERSION: 4.18.42-qs.0
+      NAPCAT_VERSION: 4.18.42
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -19,23 +20,55 @@ jobs:
           run_install: false
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "20"
           cache: pnpm
           cache-dependency-path: protocol/src/pnpm-lock.yaml
       - name: install-protocol-dependencies
         working-directory: protocol/src
         run: pnpm install --frozen-lockfile
+      - name: build-protocol-webui
+        working-directory: protocol/src
+        env:
+          GITHUB_TOKEN: ""
+        run: pnpm run build:webui
       - name: build-protocol-shell
         working-directory: protocol/src
         env:
-          NAPCAT_VERSION: ${{ env.MSGENGINE_VERSION }}
-        run: pnpm run build:shell
+          GITHUB_TOKEN: ""
+        run: |
+          pnpm run build:shell
+          pnpm --filter napcat-plugin-builtin run build
+      - name: assemble-protocol-shell
+        run: |
+          set -euo pipefail
+          mv protocol/src/packages/napcat-shell/dist protocol-build-shell
+          cd protocol-build-shell
+          npm pkg delete devDependencies
+          npm install --omit=dev --no-audit --no-fund
+          rm package-lock.json
+      - name: verify-protocol-baseline
+        run: |
+          set -euo pipefail
+          manifest="$GITHUB_WORKSPACE/protocol/baseline/shell-4.18.42.sha256"
+          (
+            cd protocol-build-shell
+            find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+          ) > /tmp/protocol-shell.actual.sha256
+          LC_ALL=C sort -k2 /tmp/protocol-shell.actual.sha256 > /tmp/protocol-shell.actual.sorted.sha256
+          LC_ALL=C sort -k2 "$manifest" > /tmp/protocol-shell.expected.sha256
+          if ! diff -u /tmp/protocol-shell.expected.sha256 /tmp/protocol-shell.actual.sorted.sha256; then
+            echo "消息引擎产物与 4.18.42 基线内容不一致；先定位源码、依赖或构建环境差异。" >&2
+            exit 1
+          fi
       - name: package-protocol-shell
         run: |
           set -euo pipefail
-          dist_dir="protocol/src/packages/napcat-shell/dist"
+          dist_dir="protocol-build-shell"
           test -s "$dist_dir/napcat.mjs"
           test -s "$dist_dir/worker/conoutSocketWorker.mjs"
+          test -s "$dist_dir/static/index.html"
+          test -s "$dist_dir/node_modules/express/package.json"
+          test -s "$dist_dir/node_modules/ws/package.json"
           artifact="qunshao-msgengine-${MSGENGINE_VERSION}.zip"
           mkdir -p dist
           (cd "$dist_dir" && zip -qr "$GITHUB_WORKSPACE/dist/$artifact" .)
