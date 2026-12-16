@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import QunshaoEngine
+import QunshaoDesign
 
 // 第 1 步：Swift 骨架 + 进程管理。
 // 只显示引擎在线/版本；关窗、⌘Q、Dock 右键退出共用一份 SIGTERM→同步等待。
