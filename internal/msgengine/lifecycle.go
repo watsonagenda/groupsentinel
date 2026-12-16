@@ -120,7 +120,7 @@ func freshInstall(
 		if !bytes.Equal(backupRaw, raw) {
 			return State{}, errors.New("QQ 入口备份已存在但没有安装状态，请先确认 QQ 是否被其他工具修改")
 		}
-		return recoverFreshInstall(paths, raw)
+		return recoverFreshInstall(opts, paths, raw)
 	}
 	if err := writeFileAtomic(backup, raw, pkgPerm); err != nil {
 		return State{}, fmt.Errorf("备份 QQ 入口失败：%w", err)
@@ -154,7 +154,7 @@ func freshInstall(
 // backup but exited before writing state.json. The backup is trusted only when
 // it exactly matches the current QQ entry, which rules out packages changed by
 // QQ updates or other tools.
-func recoverFreshInstall(paths Paths, raw []byte) (State, error) {
+func recoverFreshInstall(opts Options, paths Paths, raw []byte) (State, error) {
 	st := State{
 		Schema:             stateSchema,
 		PackageBackupPath:  backupPath(paths),
