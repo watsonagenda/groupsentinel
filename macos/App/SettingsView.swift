@@ -97,17 +97,6 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            if let notice {
-                LabeledContent("提示") { Text(notice).font(.caption) }
-            }
-            if let errorText {
-                LabeledContent("错误") {
-                    Text(errorText)
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-            }
-
             HStack {
                 Button {
                     Task { await save() }
@@ -135,11 +124,22 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .safeAreaInset(edge: .bottom, spacing: Spacing.s) {
-            if let notice {
-                StatusNotice(level: .success, message: notice)
-                    .padding(.horizontal, Spacing.l)
-                    .padding(.vertical, Spacing.m)
+            VStack(spacing: Spacing.s) {
+                if let notice {
+                    StatusNotice(level: .success, message: notice)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if let errorText {
+                    StatusNotice(level: .danger, message: errorText, actionTitle: "知道了") {
+                        self.errorText = nil
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .padding(.horizontal, Spacing.l)
+            .padding(.vertical, Spacing.m)
+            .animation(Motion.standard, value: notice)
+            .animation(Motion.standard, value: errorText)
         }
         .task { await load() }
         .onReceive(NotificationCenter.default.publisher(for: .qunshaoEngineReady)) { _ in

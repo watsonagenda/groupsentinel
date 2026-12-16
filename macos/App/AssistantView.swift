@@ -13,16 +13,11 @@ struct AssistantView: View {
     @State private var notice: String?
     @State private var hasResult = false
 
-    private var failure: LoadFailurePresentation {
-        LoadFailurePresentation(hasData: hasResult, message: errorText)
-    }
-
     var body: some View {
         VStack(spacing: 0) {
-            if let message = failure.inlineMessage {
+            if let message = errorText {
                 RefreshErrorBanner(message: message) {
-                    errorText = nil
-                    hasResult = false
+                    self.errorText = nil
                     Task { await submit() }
                 }
                 Divider()
