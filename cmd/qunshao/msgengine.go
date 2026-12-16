@@ -115,7 +115,7 @@ func (r *msgEngineRunner) installInputs() (msgengine.InstallSource, string, stri
 	}
 	token := strings.TrimSpace(cfg.Source.AccessToken)
 	if !config.AccessTokenConfigured(token) {
-		return msgengine.InstallSource{}, "", "", 0, errors.New("群哨消息引擎缺少有效访问令牌；先完成协议端令牌配置")
+		return msgengine.InstallSource{}, "", "", 0, errors.New("群哨消息引擎缺少有效访问令牌；先完成消息收发端令牌配置")
 	}
 	source, err := findMsgEngineSource()
 	if err != nil {

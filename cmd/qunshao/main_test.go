@@ -24,7 +24,7 @@ func TestInitTemplateLoads(t *testing.T) {
 	for _, want := range []string{
 		"rules.group_allowlist：要监控哪些群",
 		"sink.group_id：唯一的目标群",
-		"source.access_token：协议端访问令牌",
+		"source.access_token：消息收发端访问令牌",
 	} {
 		found := false
 		for _, got := range missing {

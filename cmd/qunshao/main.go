@@ -5,7 +5,7 @@
 //	qunshao init -c config.yaml   # 生成配置模板
 //	qunshao webui -c config.yaml  # 启动服务并打开管理面板（首次配置向导）
 //	qunshao run -c config.yaml    # 启动常驻服务
-//	qunshao app -c config.yaml    # 「一个软件」模式：连同协议端/模型代理一起受管
+//	qunshao app -c config.yaml    # 「一个软件」模式：连同消息收发端/模型代理一起受管
 //	qunshao app --managed        # 由原生宿主壳（macOS Swift 版）拉起：
 //	                             # 不弹浏览器，打印一行 JSON 握手；父进程退出即收尾
 //	qunshao status -c config.yaml # 最近24小时统计
@@ -128,7 +128,7 @@ func readOnlyCommand(cfgPath, cmd string) error {
 	return nil
 }
 
-// randomToken 生成 init 模板用的随机协议端 token。
+// randomToken 生成 init 模板用的随机消息收发端 token。
 func randomToken() string {
 	buf := make([]byte, 16)
 	if _, err := rand.Read(buf); err != nil {
@@ -144,7 +144,7 @@ func usage() {
   init    -c config.yaml   生成配置模板
   webui   -c config.yaml   启动服务并打开管理面板（浏览器里完成配置/采样训练）
   run     -c config.yaml   启动常驻服务
-  app     -c config.yaml   「一个软件」模式：连同协议端/模型代理一起受管
+  app     -c config.yaml   「一个软件」模式：连同消息收发端/模型代理一起受管
                            （打开=全链运行并自动补链；退出=全部停止零残留）
   app     -c config.yaml --managed   由原生宿主壳拉起：不弹浏览器，打印 JSON 握手行；
                                      QUNSHAO_PARENT_PID 指定的父进程退出即随之收尾
@@ -153,8 +153,7 @@ func usage() {
   msgengine-install -c ... 安装随应用附带的消息引擎并写入连接配置
   msgengine-restore        还原 QQ 入口并删除消息引擎文件
   status  -c config.yaml   最近24小时统计
-  digest  -c config.yaml   打印一份日报
-  msgengine-restore        还原 QQ 入口并删除消息引擎文件`)
+  digest  -c config.yaml   打印一份日报`)
 }
 
 func fatal(err error) {
