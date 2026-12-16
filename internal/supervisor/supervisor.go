@@ -56,6 +56,9 @@ const (
 // 不要重复启动，也不要动那些进程。
 var ErrAlreadyRunning = errors.New("已有群哨 app 实例在运行")
 
+// ProcessAlive 报告指定进程当前是否存活，按平台选择安全的检测方式。
+func ProcessAlive(pid int) bool { return processAlive(pid) }
+
 // Companion 描述一个由监督器代管的伴随进程。
 type Companion struct {
 	Name    string   // 展示名，也是日志文件名
