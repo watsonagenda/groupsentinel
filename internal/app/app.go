@@ -71,11 +71,7 @@ func emitHandshake(u string, tokenPath string, cfgPath string) error {
 
 // parentPidAlive 报告 pid 是否是一个活着的进程。pid<=0 一律视为不成立。
 func parentPidAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return supervisor.ProcessAlive(pid)
 }
 
 // parentPidFromEnv 读取宿主壳传入的父进程 pid（Swift 用 Process 拉起引擎时设置）。
