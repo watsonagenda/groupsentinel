@@ -69,6 +69,16 @@ func install(opts Options) (State, error) {
 		before.SourceDigest == opts.Source.digest &&
 		before.Version == opts.Source.version &&
 		loaderArtifactsExist(paths) {
+		current, err := os.ReadFile(pkg)
+		if err != nil {
+			return State{}, ErrMissingQQPackage
+		}
+		var currentEntry packageEntry
+		if err := json.Unmarshal(current, &currentEntry); err != nil ||
+			strings.TrimSpace(currentEntry.Main) == "" ||
+			currentEntry.Main != before.PatchedMain {
+			return State{}, errors.New("QQ 入口已被外部修改，请先还原或重装 QQ")
+		}
 		return before, nil
 	}
 
@@ -153,7 +163,7 @@ func recoverFreshInstall(paths Paths, raw []byte) (State, error) {
 	if err := writeJSONAtomic(statePath(paths), st, 0o600); err != nil {
 		return State{}, fmt.Errorf("写入消息引擎状态失败：%w", err)
 	}
-	return st, nil
+	return install(opts)
 }
 
 func sha256Hex(raw []byte) string {
@@ -197,6 +207,13 @@ func upgradeInstall(
 		}
 	}
 	st := before
+	if currentDigest != before.OriginalPackageSHA && currentMain == before.PatchedMain {
+		if _, exists, err := regularFile(backupPath(paths)); err != nil {
+			return State{}, err
+		} else if !exists {
+			st.OriginalPackageSHA = currentDigest
+		}
+	}
 	st.Version = opts.Source.version
 	st.SourceDigest = opts.Source.digest
 	st.InstalledAt = opts.Now.UTC()

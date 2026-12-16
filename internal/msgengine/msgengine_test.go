@@ -249,6 +249,9 @@ func TestMsgEngineRestoreAfterQQUpgrade(t *testing.T) {
 	if !strings.Contains(string(raw), "new-entry") {
 		t.Fatalf("QQ upgrade package was overwritten by old backup: %s", raw)
 	}
+	if _, err := os.Stat(f.backup); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("backup must be removed after accepted QQ upgrade: %v", err)
+	}
 }
 
 func TestMsgEngineInstallRejectsExternalPackageChange(t *testing.T) {
