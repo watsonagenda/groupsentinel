@@ -140,6 +140,17 @@ func TestMsgEngineInstallFresh(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.engine, "package.json")); err != nil {
 		t.Fatalf("payload missing: %v", err)
 	}
+	sourceInfo, err := os.Stat(f.engineSource)
+	if err != nil {
+		t.Fatal(err)
+	}
+	installedInfo, err := os.Stat(f.engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if installedInfo.Mode().Perm() != sourceInfo.Mode().Perm() {
+		t.Fatalf("installed payload mode = %v, want %v", installedInfo.Mode().Perm(), sourceInfo.Mode().Perm())
+	}
 }
 
 func TestMsgEngineInstallIdempotent(t *testing.T) {

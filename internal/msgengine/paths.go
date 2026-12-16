@@ -142,7 +142,10 @@ func copyTree(src, dst string) error {
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return errors.New("消息引擎资源目录无效")
 	}
-	if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(dst, info.Mode().Perm()); err != nil {
 		return err
 	}
 	return filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
