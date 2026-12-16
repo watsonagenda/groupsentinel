@@ -1,5 +1,6 @@
 import SwiftUI
 import QunshaoEngine
+import QunshaoDesign
 
 /// 机制（第 4 步）：规则库、回放、新建规则、规则助理。
 /// 提案只保存为停用草稿；启用 / 停用 / 删除都由服务端执行。
@@ -9,8 +10,10 @@ struct RulesView: View {
     @State private var rules: [RuleRecord] = []
     @State private var loading = false
     @State private var errorText: String?
+    @State private var actionError: String?
     @State private var notice: String?
     @State private var ruleToDelete: RuleRecord?
+    @State private var dataLoaded = false
 
     // 新建
     @State private var newKind = "hint"
@@ -25,6 +28,10 @@ struct RulesView: View {
     @State private var assistantBusy = false
     @State private var assistantResult: AssistantDraftResponse?
 
+    private var failure: LoadFailurePresentation {
+        LoadFailurePresentation(hasData: dataLoaded, message: errorText)
+    }
+
     private var canCreate: Bool {
         switch newKind {
         case "drop", "keep": return !newPattern.trimmingCharacters(in: .whitespaces).isEmpty
@@ -35,24 +42,54 @@ struct RulesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let notice {
-                        Label(notice, systemImage: "checkmark.circle")
-                            .foregroundStyle(.green)
-                    }
-                    if let errorText {
-                        Label(errorText, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                    }
-                    libraryPanel
-                    createPanel
-                    assistantPanel
+            if dataLoaded {
+                if let message = failure.inlineMessage {
+                    RefreshErrorBanner(message: message) { Task { await load() } }
+                    Divider()
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Spacing.l) {
+                        if let notice {
+                            StatusNotice(
+                                level: .success,
+                                message: notice,
+                                actionTitle: "知道了",
+                                action: { self.notice = nil }
+                            )
+                        }
+                        if let actionError {
+                            StatusNotice(
+                                level: .warning,
+                                message: actionError,
+                                actionTitle: "知道了",
+                                action: { self.actionError = nil }
+                            )
+                        }
+                        libraryPanel
+                        createPanel
+                        assistantPanel
+                    }
+                    .padding(Spacing.l)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else if let message = failure.blockingMessage {
+                errorState(message)
+            } else {
+                ProgressView("正在读取规则库…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .navigationTitle("机制")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Task { await load() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help("刷新机制")
+                .accessibilityLabel("刷新机制")
+                .disabled(loading)
             }
         }
         .task { await load() }
@@ -68,45 +105,38 @@ struct RulesView: View {
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Text("机制")
-                .font(.headline)
-            Text("这套筛选机制决定什么消息进入日报、什么消息立刻转发。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Button("刷新") { Task { await load() } }
-                .disabled(loading)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
-
     private var libraryPanel: some View {
-        GroupBox(label: Text("规则库（\(rules.count)）")) {
-            VStack(alignment: .leading, spacing: 10) {
+        DesignCard {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                Text("规则库（\(rules.count)）")
+                    .font(TypographyRole.heading.font.monospacedDigit())
+                    .foregroundStyle(DesignColor.text)
                 Text("drop 命中直接忽略、keep 命中直接送模型；hint 是自然语言提示，由模型解释执行。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
                 if rules.isEmpty {
                     Text("还没有规则。用下面的表单新建，或让助理把你的判断整理成规则。")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .font(TypographyRole.body.font)
+                        .foregroundStyle(DesignColor.textSecondary)
                 }
                 ForEach(rules) { rule in
-                    RuleRow(rule: rule, onToggle: { Task { await toggle(rule) } },
-                            onDelete: { ruleToDelete = rule },
-                            onReplay: { Task { await replay(rule) } })
+                    RuleRow(
+                        rule: rule,
+                        onToggle: { Task { await toggle(rule) } },
+                        onDelete: { ruleToDelete = rule },
+                        onReplay: { Task { await replay(rule) } }
+                    )
                 }
             }
-            .padding(8)
         }
     }
 
     private var createPanel: some View {
-        GroupBox(label: Text("新建规则")) {
-            VStack(alignment: .leading, spacing: 10) {
+        DesignCard {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                Text("新建规则")
+                    .font(TypographyRole.heading.font)
+                    .foregroundStyle(DesignColor.text)
                 Picker("类型", selection: $newKind) {
                     Text("提示（自然语言条件规则，优先用这种）").tag("hint")
                     Text("丢弃（正则命中直接忽略）").tag("drop")
@@ -120,28 +150,33 @@ struct RulesView: View {
                 if newKind == "drop" || newKind == "keep" {
                     TextField("Go 正则，例如：限量|秒杀", text: $newPattern)
                 }
-                Button("创建并启用") { Task { await create() } }
-                    .disabled(loading || !canCreate)
+                HStack {
+                    Button("创建并启用") { Task { await create() } }
+                        .disabled(loading || !canCreate)
+                    Spacer()
+                }
             }
-            .padding(8)
         }
     }
 
     private var assistantPanel: some View {
-        GroupBox(label: Text("规则助理")) {
-            VStack(alignment: .leading, spacing: 10) {
+        DesignCard {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                Text("规则助理")
+                    .font(TypographyRole.heading.font)
+                    .foregroundStyle(DesignColor.text)
                 Text("把说不清的情况写成自然语言，模型整理成规则提案（只保存为停用草稿，不会自动生效）。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
                 TextEditor(text: $assistantText)
-                    .font(.callout)
+                    .font(TypographyRole.body.font)
                     .frame(minHeight: 90)
                     .overlay(alignment: .topLeading) {
                         if assistantText.isEmpty {
                             Text("把复杂的情况讲清楚。例如：\n「淘宝客的群我基本不看，但里面出现『内部价』『返利』并带链接时，我会看一眼是不是自己要买的东西；纯口令和盖楼直接忽略。」")
-                                .font(.callout)
-                                .foregroundStyle(.tertiary)
-                                .padding(8)
+                                .font(TypographyRole.body.font)
+                                .foregroundStyle(DesignColor.textTertiary)
+                                .padding(Spacing.s)
                                 .allowsHitTesting(false)
                         }
                     }
@@ -149,15 +184,20 @@ struct RulesView: View {
                     Button("整理成规则") { Task { await assistantDraft() } }
                         .disabled(assistantBusy || assistantText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if assistantBusy {
-                        Text("模型整理中，最长可能需要 2 分钟…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: Spacing.s) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("模型整理中，最长可能需要 2 分钟…")
+                                .font(TypographyRole.caption.font)
+                                .foregroundStyle(DesignColor.textSecondary)
+                        }
                     }
                 }
                 if let result = assistantResult {
                     if !result.reply.isEmpty {
                         Text(result.reply)
-                            .font(.callout)
+                            .font(TypographyRole.body.font)
+                            .foregroundStyle(DesignColor.text)
                             .textSelection(.enabled)
                     }
                     ForEach(result.proposals) { proposal in
@@ -165,13 +205,22 @@ struct RulesView: View {
                     }
                     if !result.disclaimer.isEmpty {
                         Text(result.disclaimer)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(TypographyRole.caption.font)
+                            .foregroundStyle(DesignColor.textSecondary)
                     }
                 }
             }
-            .padding(8)
         }
+    }
+
+    private func errorState(_ message: String) -> some View {
+        UnavailableState(
+            systemImage: "wifi.exclamationmark",
+            title: "机制没能取到数据",
+            message: message,
+            actionTitle: "重试",
+            action: { Task { await load() } }
+        )
     }
 
     // MARK: - 数据与动作
@@ -181,6 +230,7 @@ struct RulesView: View {
         defer { loading = false }
         do {
             rules = try await model.getRules().rules
+            dataLoaded = true
             errorText = nil
         } catch {
             errorText = error.localizedDescription
@@ -193,18 +243,18 @@ struct RulesView: View {
             req.disabled = !rule.disabled
             _ = try await model.updateRule(id: rule.id, req)
             notice = rule.disabled ? "规则已启用" : "规则已停用"
-            errorText = nil
+            actionError = nil
             await load()
-        } catch { errorText = error.localizedDescription }
+        } catch { actionError = error.localizedDescription }
     }
 
     private func delete(_ rule: RuleRecord) async {
         do {
             _ = try await model.deleteRule(id: rule.id)
             notice = "已删除"
-            errorText = nil
+            actionError = nil
             await load()
-        } catch { errorText = error.localizedDescription }
+        } catch { actionError = error.localizedDescription }
     }
 
     private func replay(_ rule: RuleRecord) async {
@@ -217,8 +267,8 @@ struct RulesView: View {
                 let warningText = result.warnings.isEmpty ? "" : " · " + result.warnings.joined(separator: "；")
                 notice = "命中 \(result.hits) 条（负 \(result.hitNegative) / 正 \(result.hitPositive)）· 精确率 \(Self.percent(result.precision)) · 覆盖率 \(Self.percent(result.coverage))\(warningText)"
             }
-            errorText = nil
-        } catch { errorText = error.localizedDescription }
+            actionError = nil
+        } catch { actionError = error.localizedDescription }
     }
 
     private func create() async {
@@ -237,9 +287,9 @@ struct RulesView: View {
             newCondition = ""
             newException = ""
             newPattern = ""
-            errorText = nil
+            actionError = nil
             await load()
-        } catch { errorText = error.localizedDescription }
+        } catch { actionError = error.localizedDescription }
     }
 
     private func assistantDraft() async {
@@ -247,8 +297,8 @@ struct RulesView: View {
         defer { assistantBusy = false }
         do {
             assistantResult = try await model.assistantDraft(explanation: assistantText)
-            errorText = nil
-        } catch { errorText = error.localizedDescription }
+            actionError = nil
+        } catch { actionError = error.localizedDescription }
     }
 
     private static func percent(_ value: Double) -> String {
@@ -261,53 +311,71 @@ private struct RuleRow: View {
     let onToggle: () -> Void
     let onDelete: () -> Void
     let onReplay: () -> Void
+    @State private var hovered = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text(RuleKindText.name(rule.kind))
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Color.blue.opacity(0.12))
-                    .clipShape(Capsule())
-                Text(rule.title.isEmpty ? rule.pattern : rule.title)
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(rule.disabled ? .secondary : .primary)
-                if rule.disabled {
-                    Text("停用中")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+        DesignCard(isHovered: hovered) {
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                HStack(spacing: Spacing.s) {
+                    Text(RuleKindText.name(rule.kind))
+                        .font(TypographyRole.caption.font)
+                        .padding(.horizontal, Spacing.s)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(NoticeLevel.info.color.opacity(0.10)))
+                    Text(rule.title.isEmpty ? rule.pattern : rule.title)
+                        .font(TypographyRole.body.font.weight(.medium))
+                        .foregroundStyle(rule.disabled ? DesignColor.textSecondary : DesignColor.text)
+                    if rule.disabled {
+                        Text("停用中")
+                            .font(TypographyRole.caption.font)
+                            .foregroundStyle(DesignColor.textSecondary)
+                    }
+                    if !rule.source.isEmpty {
+                        Text(RuleSourceText.name(rule.source))
+                            .font(TypographyRole.caption.font)
+                            .foregroundStyle(DesignColor.textSecondary)
+                    }
+                    if rule.invalid {
+                        Text("正则无效")
+                            .font(TypographyRole.caption.font)
+                            .foregroundStyle(NoticeLevel.danger.color)
+                    }
+                    Spacer()
+                    HStack(spacing: Spacing.s) {
+                        Button(rule.disabled ? "启用" : "停用") { onToggle() }
+                        if !rule.disabled && (rule.kind == "drop" || rule.kind == "keep") {
+                            Button("回放") { onReplay() }
+                        }
+                        Button("删除", role: .destructive) { onDelete() }
+                    }
+                    .opacity(hovered ? 1 : 0)
+                    .allowsHitTesting(hovered)
+                    .animation(Motion.standard, value: hovered)
                 }
-                if !rule.source.isEmpty {
-                    Text(RuleSourceText.name(rule.source))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                if !rule.description.isEmpty {
+                    Text(rule.description)
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.text)
                 }
-                if rule.invalid {
-                    Text("正则无效")
-                        .font(.caption2)
-                        .foregroundStyle(.red)
+                if !rule.condition.isEmpty {
+                    Text("条件：\(rule.condition)")
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.textSecondary)
                 }
-                Spacer()
-                Button(rule.disabled ? "启用" : "停用") { onToggle() }
-                if !rule.disabled && (rule.kind == "drop" || rule.kind == "keep") {
-                    Button("回放") { onReplay() }
+                if !rule.exception.isEmpty {
+                    Text("例外：\(rule.exception)")
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.textSecondary)
                 }
-                Button("删除", role: .destructive) { onDelete() }
-            }
-            if !rule.description.isEmpty { Text(rule.description).font(.caption) }
-            if !rule.condition.isEmpty { Text("条件：\(rule.condition)").font(.caption) }
-            if !rule.exception.isEmpty { Text("例外：\(rule.exception)").font(.caption) }
-            if !rule.pattern.isEmpty {
-                Text("正则：\(rule.pattern)")
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
+                if !rule.pattern.isEmpty {
+                    Text("正则：\(rule.pattern)")
+                        .font(TypographyRole.caption.font.monospaced())
+                        .foregroundStyle(DesignColor.text)
+                        .textSelection(.enabled)
+                }
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
     }
 }

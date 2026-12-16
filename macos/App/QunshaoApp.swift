@@ -19,10 +19,26 @@ struct QunshaoApp: App {
         WindowGroup("群哨（预览）") {
             NavigationSplitView {
                 List(selection: $activeSidebar) {
-                    ForEach(AppSidebar.allCases) { item in
-                        NavigationLink(value: item) {
-                            Label(item.title, systemImage: item.image)
+                    Section {
+                        ForEach(AppSidebar.monitorGroup) { item in
+                            sidebarRow(item)
                         }
+                    } header: {
+                        sidebarHeader("监控")
+                    }
+                    Section {
+                        ForEach(AppSidebar.tuningGroup) { item in
+                            sidebarRow(item)
+                        }
+                    } header: {
+                        sidebarHeader("调优")
+                    }
+                    Section {
+                        ForEach(AppSidebar.systemGroup) { item in
+                            sidebarRow(item)
+                        }
+                    } header: {
+                        sidebarHeader("系统")
                     }
                 }
                 .listStyle(.sidebar)
@@ -49,9 +65,10 @@ struct QunshaoApp: App {
                     }
                     sidebarContent
                 }
-                .background(Color(nsColor: .windowBackgroundColor))
+                .background(DesignColor.window)
                 .frame(minWidth: 620)
             }
+            .navigationSplitViewStyle(.balanced)
             .sheet(isPresented: $wizardVisible) {
                 SetupWizardView(
                     model: model,
@@ -67,6 +84,7 @@ struct QunshaoApp: App {
                     }
                 )
             }
+            .animation(Motion.standard, value: activeSidebar)
             .frame(minWidth: 840, minHeight: 480)
             .onAppear { model.startIfNeeded() }
             .task {
@@ -90,6 +108,20 @@ struct QunshaoApp: App {
             }
         }
         .defaultSize(width: 920, height: 560)
+        .windowStyle(.titleBar)
+        .windowToolbarStyle(.unified)
+    }
+
+    private func sidebarRow(_ item: AppSidebar) -> some View {
+        NavigationLink(value: item) {
+            Label(item.title, systemImage: item.image)
+        }
+    }
+
+    private func sidebarHeader(_ text: String) -> some View {
+        Text(text)
+            .font(TypographyRole.caption.font)
+            .foregroundStyle(DesignColor.textSecondary)
     }
 
     @ViewBuilder
@@ -130,6 +162,11 @@ struct QunshaoApp: App {
 
 enum AppSidebar: String, CaseIterable, Identifiable, Hashable {
     case board, deferred, digest, training, analysis, rules, assistant, settings, engine
+
+    /// 侧边栏三段：看的 / 调的 / 系统的。让九项有扫描顺序，而不是一列平铺。
+    static let monitorGroup: [AppSidebar] = [.board, .deferred, .digest]
+    static let tuningGroup: [AppSidebar] = [.training, .analysis, .rules, .assistant]
+    static let systemGroup: [AppSidebar] = [.settings, .engine]
 
     var id: String { rawValue }
 
@@ -179,20 +216,21 @@ private struct SetupGuidanceBanner: View {
     let onOpenConfig: (String) -> Void
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(NoticeLevel.warning.color)
                 .accessibilityLabel("配置未完成")
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(guidance.title)
-                    .font(.headline)
+                    .font(TypographyRole.heading.font)
+                    .foregroundStyle(DesignColor.text)
                 Text(guidance.detail)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.s)
             Button("打开配置", action: { onOpenConfig(configDirectory) })
                 .controlSize(.small)
                 .disabled(configDirectory.isEmpty)
@@ -203,9 +241,9 @@ private struct SetupGuidanceBanner: View {
         // 注意：不要用 accessibilityElement(children: .combine) 把横幅合成一个元素，
         // 那样两个按钮就不再是独立可点控件，真实用户也用不了。
         .accessibilityElement(children: .contain)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(Color.orange.opacity(0.12))
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.m)
+        .background(NoticeLevel.warning.color.opacity(0.10))
     }
 }
 

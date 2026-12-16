@@ -1,5 +1,6 @@
 import SwiftUI
 import QunshaoEngine
+import QunshaoDesign
 
 /// 助理的独立入口：不携带任何本地默认上下文；是否给样本由用户选择。
 struct AssistantView: View {
@@ -9,75 +10,144 @@ struct AssistantView: View {
     @State private var result: AssistantDraftResponse?
     @State private var busy = false
     @State private var errorText: String?
+    @State private var notice: String?
+    @State private var hasResult = false
+
+    private var failure: LoadFailurePresentation {
+        LoadFailurePresentation(hasData: hasResult, message: errorText)
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if let errorText {
-                    Label(errorText, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+        VStack(spacing: 0) {
+            if let message = failure.inlineMessage {
+                RefreshErrorBanner(message: message) {
+                    errorText = nil
+                    hasResult = false
+                    Task { await submit() }
                 }
-                GroupBox(label: Text("规则助理")) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("把复杂的情况讲清楚。模型整理成规则提案；提案只保存为停用草稿，不会发送任何消息。")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                        TextEditor(text: $explanation)
-                            .font(.callout)
-                            .frame(minHeight: 130)
-                            .overlay(alignment: .topLeading) {
-                                if explanation.isEmpty {
-                                    Text("例如：\n「淘宝客的群我基本不看，但里面出现『内部价』『返利』并带链接时，我会看一眼是不是自己要买的东西；纯口令和盖楼直接忽略。」")
-                                        .font(.callout)
-                                        .foregroundStyle(.tertiary)
-                                        .padding(8)
-                                        .allowsHitTesting(false)
-                                }
-                            }
-                        HStack {
-                            Button("整理成规则") { Task { await submit() } }
-                                .disabled(busy || explanation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            if busy {
-                                Text("模型整理中，最长可能需要 2 分钟…")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+                Divider()
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: Spacing.l) {
+                    if let notice {
+                        StatusNotice(
+                            level: .success,
+                            message: notice,
+                            actionTitle: "知道了",
+                            action: { self.notice = nil }
+                        )
                     }
-                    .padding(8)
-                }
-
-                if let result {
-                    if !result.reply.isEmpty {
-                        GroupBox(label: Text("模型回复")) {
-                            Text(result.reply)
-                                .font(.callout)
+                    composePanel
+                    if let result {
+                        if !result.reply.isEmpty {
+                            replyPanel(result.reply)
+                        }
+                        proposalsPanel(result)
+                        if !result.disclaimer.isEmpty {
+                            Text(result.disclaimer)
+                                .font(TypographyRole.caption.font)
+                                .foregroundStyle(DesignColor.textSecondary)
                                 .textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(8)
+                        }
+                    } else if busy {
+                        UnavailableState(
+                            systemImage: "bubble.left.and.text.bubble.right",
+                            title: "正在整理…",
+                            message: "模型整理中，最长可能需要 2 分钟。"
+                        )
+                    } else if !hasResult {
+                        UnavailableState(
+                            systemImage: "text.append",
+                            title: "还没有提案",
+                            message: "把复杂的情况讲清楚，模型会整理成规则提案；提案只保存为停用草稿，不会发送任何消息。"
+                        )
+                    }
+                }
+                .padding(Spacing.l)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .navigationTitle("助理")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    notice = nil
+                    Task { await submit() }
+                } label: {
+                    Image(systemName: "wand.and.stars")
+                }
+                .help("重新整理")
+                .accessibilityLabel("重新整理")
+                .disabled(busy || explanation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+    }
+
+    private var composePanel: some View {
+        DesignCard {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                Text("规则助理")
+                    .font(TypographyRole.heading.font)
+                    .foregroundStyle(DesignColor.text)
+                Text("把复杂的情况讲清楚。模型整理成规则提案；提案只保存为停用草稿，不会发送任何消息。")
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
+                TextEditor(text: $explanation)
+                    .font(TypographyRole.body.font)
+                    .frame(minHeight: 130)
+                    .overlay(alignment: .topLeading) {
+                        if explanation.isEmpty {
+                            Text("例如：\n「淘宝客的群我基本不看，但里面出现『内部价』『返利』并带链接时，我会看一眼是不是自己要买的东西；纯口令和盖楼直接忽略。」")
+                                .font(TypographyRole.body.font)
+                                .foregroundStyle(DesignColor.textTertiary)
+                                .padding(Spacing.s)
+                                .allowsHitTesting(false)
                         }
                     }
-                    GroupBox(label: Text("提案（\(result.proposals.count)）")) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            ForEach(result.proposals) { proposal in
-                                DraftProposalRow(rule: proposal)
-                            }
-                            if result.proposals.isEmpty {
-                                Text("这次没有提案。")
-                                    .foregroundStyle(.secondary)
-                            }
-                            if !result.disclaimer.isEmpty {
-                                Text(result.disclaimer)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(8)
+                HStack(spacing: Spacing.s) {
+                    Button("整理成规则") { Task { await submit() } }
+                        .disabled(busy || explanation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if busy {
+                        Text("模型整理中，最长可能需要 2 分钟…")
+                            .font(TypographyRole.caption.font)
+                            .foregroundStyle(DesignColor.textSecondary)
                     }
                 }
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func replyPanel(_ reply: String) -> some View {
+        DesignCard {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                Text("模型回复")
+                    .font(TypographyRole.heading.font)
+                    .foregroundStyle(DesignColor.text)
+                Text(reply)
+                    .font(TypographyRole.body.font)
+                    .foregroundStyle(DesignColor.text)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func proposalsPanel(_ result: AssistantDraftResponse) -> some View {
+        DesignCard {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                Text("提案（\(result.proposals.count)）")
+                    .font(TypographyRole.heading.font.monospacedDigit())
+                    .foregroundStyle(DesignColor.text)
+                if result.proposals.isEmpty {
+                    Text("这次没有提案。")
+                        .font(TypographyRole.body.font)
+                        .foregroundStyle(DesignColor.textSecondary)
+                }
+                ForEach(result.proposals) { proposal in
+                    DraftProposalRow(rule: proposal)
+                }
+            }
         }
     }
 
@@ -87,6 +157,7 @@ struct AssistantView: View {
         do {
             result = try await model.assistantDraft(explanation: explanation)
             errorText = nil
+            hasResult = true
         } catch {
             errorText = error.localizedDescription
         }
@@ -97,32 +168,42 @@ private struct DraftProposalRow: View {
     let rule: RuleRecord
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            HStack(spacing: Spacing.s) {
                 Text(RuleKindText.name(rule.kind))
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 6)
+                    .font(TypographyRole.caption.font.weight(.semibold))
+                    .padding(.horizontal, Spacing.s)
                     .padding(.vertical, 1)
-                    .background(Color.blue.opacity(0.12))
-                    .clipShape(Capsule())
+                    .background(Capsule().fill(NoticeLevel.info.color.opacity(0.10)))
                 Text(rule.title.isEmpty ? rule.pattern : rule.title)
-                    .font(.callout.weight(.medium))
+                    .font(TypographyRole.body.font.weight(.medium))
+                    .foregroundStyle(DesignColor.text)
                 Text("停用草稿")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
             }
-            if !rule.description.isEmpty { Text(rule.description).font(.caption) }
-            if !rule.condition.isEmpty { Text("条件：\(rule.condition)").font(.caption) }
-            if !rule.exception.isEmpty { Text("例外：\(rule.exception)").font(.caption) }
+            if !rule.description.isEmpty {
+                Text(rule.description)
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.text)
+            }
+            if !rule.condition.isEmpty {
+                Text("条件：\(rule.condition)")
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
+            }
+            if !rule.exception.isEmpty {
+                Text("例外：\(rule.exception)")
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
+            }
             if !rule.pattern.isEmpty {
                 Text("正则：\(rule.pattern)")
-                    .font(.caption.monospaced())
+                    .font(TypographyRole.mono.font)
+                    .foregroundStyle(DesignColor.text)
                     .textSelection(.enabled)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }

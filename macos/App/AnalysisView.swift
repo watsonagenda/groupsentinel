@@ -1,5 +1,6 @@
 import SwiftUI
 import QunshaoEngine
+import QunshaoDesign
 
 /// 分析（第 4 步）：任务状态、草稿审视、采纳。
 /// 草稿规则一律停用；启用是明确动作，采纳由服务端落库。
@@ -14,42 +15,79 @@ struct AnalysisView: View {
     @State private var enableNow = false
     @State private var loading = false
     @State private var errorText: String?
+    @State private var actionError: String?
     @State private var notice: String?
     @State private var confirmAccept = false
     @State private var pollToken = UUID()
+    @State private var dataLoaded = false
+
+    private var failure: LoadFailurePresentation {
+        LoadFailurePresentation(hasData: dataLoaded, message: errorText)
+    }
 
     private var running: Bool { status.job?.status == "running" }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let notice {
-                        Label(notice, systemImage: "checkmark.circle")
-                            .foregroundStyle(.green)
-                    }
-                    if let errorText {
-                        Label(errorText, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                    }
-                    startPanel
-                    if running { runningPanel }
-                    if let job = status.job, job.status == "failed" {
-                        Text("上次分析失败：\(job.error.isEmpty ? "未知错误" : job.error)。可以回到「训练」页重新发起。")
-                            .font(.callout)
-                            .foregroundStyle(.red)
-                    }
-                    if status.latest == nil {
-                        Text("还没有分析结果。先到「看板」或「训练」页确认样本，再开始分析。")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let record { draftPanels(record) }
+            if dataLoaded {
+                if let message = failure.inlineMessage {
+                    RefreshErrorBanner(message: message) { Task { await load(initial: false) } }
+                    Divider()
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Spacing.l) {
+                        if let notice {
+                            StatusNotice(
+                                level: .success,
+                                message: notice,
+                                actionTitle: "知道了",
+                                action: { self.notice = nil }
+                            )
+                        }
+                        if let actionError {
+                            StatusNotice(
+                                level: .warning,
+                                message: actionError,
+                                actionTitle: "知道了",
+                                action: { self.actionError = nil }
+                            )
+                        }
+                        startPanel
+                        if running { runningPanel }
+                        if let job = status.job, job.status == "failed" {
+                            StatusNotice(
+                                level: .danger,
+                                message: "上次分析失败：\(job.error.isEmpty ? "未知错误" : job.error)。可以回到「训练」页重新发起。"
+                            )
+                        }
+                        if status.latest == nil {
+                            Text("还没有分析结果。先到「看板」或「训练」页确认样本，再开始分析。")
+                                .font(TypographyRole.body.font)
+                                .foregroundStyle(DesignColor.textSecondary)
+                        }
+                        if let record { draftPanels(record) }
+                    }
+                    .padding(Spacing.l)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else if let message = failure.blockingMessage {
+                errorState(message)
+            } else {
+                ProgressView("正在读取分析状态…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .navigationTitle("分析")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    pollToken = UUID()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help("刷新分析")
+                .accessibilityLabel("刷新分析")
+                .disabled(loading)
             }
         }
         .task { await load(initial: true) }
@@ -65,106 +103,125 @@ struct AnalysisView: View {
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Text("分析")
-                .font(.headline)
-            Text("模型读你亲手确认过的样本，提炼画像和筛选规则。草稿一律停用。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Button("刷新") { pollToken = UUID() }
-                .disabled(loading)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
-
     private var startPanel: some View {
-        GroupBox(label: Text("从你的调整中提炼规则")) {
-            VStack(alignment: .leading, spacing: 10) {
+        DesignCard {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                Text("从你的调整中提炼规则")
+                    .font(TypographyRole.heading.font)
+                    .foregroundStyle(DesignColor.text)
                 if let stats {
                     Text("已有 \(stats.learnable) 条可学习样本 / 至少 \(stats.minConfirmed) 条")
-                        .font(.callout)
-                        .foregroundStyle(stats.learnable >= stats.minConfirmed ? Color.secondary : Color.orange)
+                        .font(TypographyRole.title.font.monospacedDigit())
+                        .foregroundStyle(
+                            stats.learnable >= stats.minConfirmed
+                                ? DesignColor.textSecondary
+                                : DesignColor.warning
+                        )
                 }
                 Text("分析只读你在看板上亲手确认过的样本（一键同意不算）。没有采样会话也可以直接分析。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
                 HStack {
                     Button("开始分析") { Task { await start() } }
                         .disabled(running || loading || (stats.map { $0.learnable < $0.minConfirmed } ?? true))
                     if running {
                         Text("分析进行中…")
-                            .foregroundStyle(.blue)
+                            .font(TypographyRole.body.font)
+                            .foregroundStyle(NoticeLevel.info.color)
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(8)
         }
     }
 
     private var runningPanel: some View {
-        GroupBox(label: Text("正在分析…")) {
-            Text("任务 \(status.job?.id ?? "") 运行中，通常需要 30–90 秒。")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
+        DesignCard {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                Text("正在分析…")
+                    .font(TypographyRole.heading.font)
+                    .foregroundStyle(DesignColor.text)
+                HStack(spacing: Spacing.s) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("任务 \(status.job?.id ?? "") 运行中，通常需要 30–90 秒。")
+                        .font(TypographyRole.body.font)
+                        .foregroundStyle(DesignColor.textSecondary)
+                }
+            }
         }
     }
 
     @ViewBuilder
     private func draftPanels(_ a: AnalysisRecord) -> some View {
-        GroupBox(label: Text("个人画像")) {
-            VStack(alignment: .leading, spacing: 8) {
+        DesignCard {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                Text("个人画像")
+                    .font(TypographyRole.heading.font)
+                    .foregroundStyle(DesignColor.text)
                 Text("基于你确认的 \(a.inputCount) 条样本")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(TypographyRole.caption.font.monospacedDigit())
+                    .foregroundStyle(DesignColor.textSecondary)
                 Text(a.profile.isEmpty ? "（这次没有生成画像）" : a.profile)
-                    .font(.callout)
+                    .font(TypographyRole.body.font)
+                    .foregroundStyle(DesignColor.text)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(8)
         }
 
-        GroupBox(label: Text("规则草稿（\(a.rules.count) 条）")) {
-            VStack(alignment: .leading, spacing: 10) {
+        DesignCard {
+            VStack(alignment: .leading, spacing: Spacing.m) {
+                Text("规则草稿（\(a.rules.count) 条）")
+                    .font(TypographyRole.heading.font.monospacedDigit())
+                    .foregroundStyle(DesignColor.text)
                 Text(a.accepted ? "已采纳" : "勾选要创建的规则；草稿默认停用，启用是单独的动作")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
                 if a.rules.isEmpty {
                     Text("这次没有提炼出规则。")
-                        .foregroundStyle(.secondary)
+                        .font(TypographyRole.body.font)
+                        .foregroundStyle(DesignColor.textSecondary)
                 }
                 ForEach(Array(a.rules.enumerated()), id: \.offset) { index, rule in
-                    RuleDraftRow(rule: rule,
-                                 isSelected: selectedRuleIdxs.contains(index),
-                                 selectionDisabled: a.accepted) {
+                    RuleDraftRow(
+                        rule: rule,
+                        isSelected: selectedRuleIdxs.contains(index),
+                        selectionDisabled: a.accepted
+                    ) {
                         toggle(index)
                     }
                 }
             }
-            .padding(8)
         }
 
         if !a.accepted {
-            GroupBox(label: Text("采纳这次分析")) {
-                VStack(alignment: .leading, spacing: 10) {
+            DesignCard {
+                VStack(alignment: .leading, spacing: Spacing.m) {
+                    Text("采纳这次分析")
+                        .font(TypographyRole.heading.font)
+                        .foregroundStyle(DesignColor.text)
                     Toggle("把新画像写入 profile.md（下一次判定起生效）", isOn: $applyProfile)
                     Toggle("创建后立即启用所选规则（默认停用，可稍后在「机制」页开启）", isOn: $enableNow)
                     Button("采纳所选规则并保存画像") { confirmAccept = true }
                         .disabled(loading || selectedRuleIdxs.isEmpty)
                 }
-                .padding(8)
             }
         } else {
-            Text("这次分析已于 \(Self.timeText(a.acceptedAt)) 采纳。规则可在「机制」页管理。")
-                .font(.callout)
-                .foregroundStyle(.green)
+            StatusNotice(
+                level: .success,
+                message: "这次分析已于 \(Self.timeText(a.acceptedAt)) 采纳。规则可在「机制」页管理。"
+            )
         }
+    }
+
+    private func errorState(_ message: String) -> some View {
+        UnavailableState(
+            systemImage: "wifi.exclamationmark",
+            title: "分析没能取到数据",
+            message: message,
+            actionTitle: "重试",
+            action: { Task { await load(initial: true) } }
+        )
     }
 
     // MARK: - 数据与动作
@@ -185,6 +242,7 @@ struct AnalysisView: View {
                 record = nil
                 selectedRuleIdxs = []
             }
+            dataLoaded = true
             errorText = nil
         } catch {
             errorText = error.localizedDescription
@@ -211,10 +269,10 @@ struct AnalysisView: View {
         do {
             _ = try await model.startAnalysis(sessionID: nil)
             notice = "分析已开始"
-            errorText = nil
+            actionError = nil
             pollToken = UUID()
             await load()
-        } catch { errorText = error.localizedDescription }
+        } catch { actionError = error.localizedDescription }
     }
 
     private func accept() async {
@@ -229,9 +287,9 @@ struct AnalysisView: View {
                     sessionID: record.sessionID))
             notice = "已采纳：画像\(ack.profileSaved ? "已更新" : "未改")，新建规则 \(ack.rulesCreated.count) 条"
             selectedRuleIdxs = []
-            errorText = nil
+            actionError = nil
             await load()
-        } catch { errorText = error.localizedDescription }
+        } catch { actionError = error.localizedDescription }
     }
 
     private static func timeText(_ timestamp: Int64) -> String {
@@ -246,45 +304,56 @@ internal struct RuleDraftRow: View {
     let onToggle: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Toggle("", isOn: Binding(get: { isSelected }, set: { _ in onToggle() }))
-                .toggleStyle(.checkbox)
-                .labelsHidden()
-                .disabled(selectionDisabled)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(RuleKindText.name(rule.kind))
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(Color.blue.opacity(0.12))
-                        .clipShape(Capsule())
-                    Text(rule.title.isEmpty ? rule.pattern : rule.title)
-                        .font(.callout.weight(.medium))
-                    if rule.pattern.isEmpty {
-                        Text("（未命名规则）")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+        DesignCard {
+            HStack(alignment: .top, spacing: Spacing.m) {
+                Toggle("", isOn: Binding(get: { isSelected }, set: { _ in onToggle() }))
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
+                    .disabled(selectionDisabled)
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    HStack(spacing: Spacing.s) {
+                        Text(RuleKindText.name(rule.kind))
+                            .font(TypographyRole.caption.font)
+                            .padding(.horizontal, Spacing.s)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(NoticeLevel.info.color.opacity(0.10)))
+                        Text(rule.title.isEmpty ? rule.pattern : rule.title)
+                            .font(TypographyRole.body.font.weight(.medium))
+                            .foregroundStyle(DesignColor.text)
+                        if rule.pattern.isEmpty {
+                            Text("（未命名规则）")
+                                .font(TypographyRole.caption.font)
+                                .foregroundStyle(DesignColor.textSecondary)
+                        }
+                        if rule.invalid {
+                            Text("正则无效（采纳时会跳过）")
+                                .font(TypographyRole.caption.font)
+                                .foregroundStyle(NoticeLevel.danger.color)
+                        }
                     }
-                    if rule.invalid {
-                        Text("正则无效（采纳时会跳过）")
-                            .font(.caption2)
-                            .foregroundStyle(.red)
+                    if !rule.description.isEmpty {
+                        Text(rule.description)
+                            .font(TypographyRole.caption.font)
+                            .foregroundStyle(DesignColor.text)
                     }
-                }
-                if !rule.description.isEmpty { Text(rule.description).font(.caption) }
-                if !rule.condition.isEmpty { Text("条件：\(rule.condition)").font(.caption) }
-                if !rule.exception.isEmpty { Text("例外：\(rule.exception)").font(.caption) }
-                if !rule.pattern.isEmpty {
-                    Text("正则：\(rule.pattern)")
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
+                    if !rule.condition.isEmpty {
+                        Text("条件：\(rule.condition)")
+                            .font(TypographyRole.caption.font)
+                            .foregroundStyle(DesignColor.textSecondary)
+                    }
+                    if !rule.exception.isEmpty {
+                        Text("例外：\(rule.exception)")
+                            .font(TypographyRole.caption.font)
+                            .foregroundStyle(DesignColor.textSecondary)
+                    }
+                    if !rule.pattern.isEmpty {
+                        Text("正则：\(rule.pattern)")
+                            .font(TypographyRole.caption.font.monospaced())
+                            .foregroundStyle(DesignColor.text)
+                            .textSelection(.enabled)
+                    }
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }
