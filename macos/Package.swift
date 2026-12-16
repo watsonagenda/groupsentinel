@@ -28,5 +28,10 @@ let package = Package(
             path: "Tests/QunshaoEngineTests",
             exclude: ["Fixtures"]
         ),
+        .testTarget(
+            name: "QunshaoDesignTests",
+            dependencies: ["QunshaoDesign"],
+            path: "Tests/QunshaoDesignTests"
+        ),
     ]
 )
