@@ -1,11 +1,61 @@
 name: ci
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
 
 jobs:
+  protocol-build:
+    runs-on: ubuntu-latest
+    env:
+      MSGENGINE_VERSION: 4.18.42-qs.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: protocol/src/pnpm-lock.yaml
+      - name: install-protocol-dependencies
+        working-directory: protocol/src
+        run: pnpm install --frozen-lockfile
+      - name: build-protocol-shell
+        working-directory: protocol/src
+        env:
+          NAPCAT_VERSION: ${{ env.MSGENGINE_VERSION }}
+        run: pnpm run build:shell
+      - name: package-protocol-shell
+        run: |
+          set -euo pipefail
+          dist_dir="protocol/src/packages/napcat-shell/dist"
+          test -s "$dist_dir/napcat.mjs"
+          test -s "$dist_dir/worker/conoutSocketWorker.mjs"
+          artifact="qunshao-msgengine-${MSGENGINE_VERSION}.zip"
+          mkdir -p dist
+          (cd "$dist_dir" && zip -qr "$GITHUB_WORKSPACE/dist/$artifact" .)
+          (
+            cd dist
+            sha256sum "$artifact" | tee "$artifact.sha256"
+            {
+              echo "### Protocol build artifact"
+              echo
+              echo "- Source directory: \`$dist_dir\`"
+              echo "- Artifact: \`dist/$artifact\`"
+              echo "- SHA-256: \`$(sha256sum "$artifact" | cut -d' ' -f1)\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qunshao-msgengine-${{ env.MSGENGINE_VERSION }}
+          path: dist/qunshao-msgengine-${{ env.MSGENGINE_VERSION }}.zip
+          retention-days: 7
+
   test:
     runs-on: ubuntu-latest
     steps:
