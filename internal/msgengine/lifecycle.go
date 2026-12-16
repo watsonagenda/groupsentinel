@@ -120,7 +120,6 @@ func freshInstall(
 		if !bytes.Equal(backupRaw, raw) {
 			return State{}, errors.New("QQ 入口备份已存在但没有安装状态，请先确认 QQ 是否被其他工具修改")
 		}
-		return recoverFreshInstall(opts, paths, raw)
 	}
 	if err := writeFileAtomic(backup, raw, pkgPerm); err != nil {
 		return State{}, fmt.Errorf("备份 QQ 入口失败：%w", err)
@@ -140,6 +139,7 @@ func freshInstall(
 		InstalledAt:        opts.Now.UTC(),
 		PackageBackupPath:  backup,
 		PatchedMain:        nextMain,
+		PatchedPackageSHA:  sha256Hex(patchedPackage(raw, nextMain)),
 		OriginalMain:       originalMain,
 		OriginalPackageSHA: sha256Hex(raw),
 		Restorable:         true,
@@ -148,22 +148,6 @@ func freshInstall(
 		return State{}, fmt.Errorf("写入消息引擎状态失败：%w", err)
 	}
 	return st, nil
-}
-
-// recoverFreshInstall returns the install state for a prior run that created a
-// backup but exited before writing state.json. The backup is trusted only when
-// it exactly matches the current QQ entry, which rules out packages changed by
-// QQ updates or other tools.
-func recoverFreshInstall(opts Options, paths Paths, raw []byte) (State, error) {
-	st := State{
-		Schema:             stateSchema,
-		PackageBackupPath:  backupPath(paths),
-		OriginalPackageSHA: sha256Hex(raw),
-	}
-	if err := writeJSONAtomic(statePath(paths), st, 0o600); err != nil {
-		return State{}, fmt.Errorf("写入消息引擎状态失败：%w", err)
-	}
-	return install(opts)
 }
 
 func sha256Hex(raw []byte) string {
@@ -207,13 +191,7 @@ func upgradeInstall(
 		}
 	}
 	st := before
-	if currentDigest != before.OriginalPackageSHA && currentMain == before.PatchedMain {
-		if _, exists, err := regularFile(backupPath(paths)); err != nil {
-			return State{}, err
-		} else if !exists {
-			st.OriginalPackageSHA = currentDigest
-		}
-	}
+	st.PatchedPackageSHA = sha256Hex(patchedPackage(raw, nextMain))
 	st.Version = opts.Source.version
 	st.SourceDigest = opts.Source.digest
 	st.InstalledAt = opts.Now.UTC()
@@ -221,9 +199,6 @@ func upgradeInstall(
 	st.Restorable = true
 	if err := writeJSONAtomic(statePath(paths), st, 0o600); err != nil {
 		return State{}, fmt.Errorf("写入消息引擎状态失败：%w", err)
-	}
-	if err := os.Remove(backupPath(paths)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return State{}, fmt.Errorf("清理 QQ 入口备份失败：%w", err)
 	}
 	return st, nil
 }
@@ -289,9 +264,12 @@ func restore(paths Paths) (State, error) {
 	if err != nil {
 		return State{}, fmt.Errorf("读取 QQ 入口失败：%w", err)
 	}
-	if digest != before.OriginalPackageSHA {
+	if digest != before.PatchedPackageSHA {
 		if err := removeInstalled(p); err != nil {
 			return State{}, err
+		}
+		if err := os.Remove(before.PackageBackupPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return State{}, fmt.Errorf("删除过时 QQ 入口备份失败：%w", err)
 		}
 		return State{Schema: stateSchema}, ErrQQUpgraded
 	}

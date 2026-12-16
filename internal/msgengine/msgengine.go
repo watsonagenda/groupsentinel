@@ -19,6 +19,7 @@ type State struct {
 	InstalledAt        time.Time `json:"installed_at,omitempty"`
 	PackageBackupPath  string    `json:"package_backup_path,omitempty"`
 	PatchedMain        string    `json:"patched_main,omitempty"`
+	PatchedPackageSHA  string    `json:"patched_package_sha256,omitempty"`
 	OriginalMain       string    `json:"original_main,omitempty"`
 	OriginalPackageSHA string    `json:"original_package_sha256,omitempty"`
 	Restorable         bool      `json:"restorable"`

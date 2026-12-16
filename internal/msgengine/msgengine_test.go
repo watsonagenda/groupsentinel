@@ -299,8 +299,8 @@ func TestMsgEngineInstallRecoversFreshBackup(t *testing.T) {
 	if !st.Restorable || st.OriginalMain != "./application.asar/app_launcher/index.js" {
 		t.Fatalf("unexpected recovered install state: %#v", st)
 	}
-	if _, err := os.Stat(f.backup); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("backup still exists after recovery: %v", err)
+	if _, err := os.Stat(f.backup); err != nil {
+		t.Fatalf("recovered install must keep restore backup: %v", err)
 	}
 }
 
