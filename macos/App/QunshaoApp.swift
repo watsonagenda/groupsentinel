@@ -249,7 +249,7 @@ struct RestoreQQAction: @unchecked Sendable {
     private let workingDirectory: URL
 
     init?(binaryURL: URL?, workingDirectory: URL) {
-        guard let binaryURL, !workingDirectory.isEmpty else { return nil }
+        guard let binaryURL, !workingDirectory.path.isEmpty else { return nil }
         self.binaryURL = binaryURL
         self.workingDirectory = workingDirectory
     }
@@ -268,14 +268,14 @@ struct RestoreQQAction: @unchecked Sendable {
         try process.run()
 
         do {
-            let stdout = try String(
-                contentsOf: stdoutPipe.fileHandleForReading.readDataToEndOfFile(),
+            let stdout = String(
+                data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(),
                 encoding: .utf8
-            ).trimmingCharacters(in: .whitespacesAndNewlines)
-            let stderr = try String(
-                contentsOf: stderrPipe.fileHandleForReading.readDataToEndOfFile(),
+            )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let stderr = String(
+                data: stderrPipe.fileHandleForReading.readDataToEndOfFile(),
                 encoding: .utf8
-            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             process.waitUntilExit()
 
             guard process.terminationStatus == 0 else {
