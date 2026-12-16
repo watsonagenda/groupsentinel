@@ -172,11 +172,11 @@ func TestMsgEngineInstallIdempotent(t *testing.T) {
 func TestMsgEngineInstallVersionChange(t *testing.T) {
 	f := newFixture(t, "./application.asar/app_launcher/index.js")
 	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
-	installFixture(t, f, now)
 	original, err := os.ReadFile(f.pkg)
 	if err != nil {
 		t.Fatal(err)
 	}
+	installFixture(t, f, now)
 	if err := os.WriteFile(filepath.Join(f.engineSource, manifestName), []byte(
 		`{"schema":1,"version":"4.18.42-qs.1","digest":"digest-b","entry_file":"napcat.mjs"}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -210,11 +210,11 @@ func TestMsgEngineInstallVersionChange(t *testing.T) {
 func TestMsgEngineRestore(t *testing.T) {
 	f := newFixture(t, "./application.asar/app_launcher/index.js")
 	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
-	installFixture(t, f, now)
 	original, err := os.ReadFile(f.pkg)
 	if err != nil {
 		t.Fatal(err)
 	}
+	installFixture(t, f, now)
 	if _, err := Restore(fixturePaths(f)); err != nil {
 		t.Fatal(err)
 	}
@@ -296,6 +296,9 @@ func TestMsgEngineInstallRecoversFreshBackup(t *testing.T) {
 	if _, err := Install(Options{Paths: fixturePaths(f), Source: source, Now: now}); err == nil ||
 		!strings.Contains(err.Error(), "复制消息引擎失败") {
 		t.Fatalf("install error = %v, want payload copy failure", err)
+	}
+	if err := os.Chmod(f.engineSource, 0o755); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := os.Stat(f.backup); err != nil {
 		t.Fatalf("crash recovery backup missing: %v", err)
