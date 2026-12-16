@@ -94,6 +94,8 @@ jobs:
           name: qunshao-msgengine-4.18.42-qs.0
           path: protocol-artifact
       - name: prepare-protocol-resource
+        env:
+          MSGENGINE_DIGEST: ${{ needs.protocol-build.outputs.msgengine_digest }}
         run: |
           set -euo pipefail
           test -s protocol-artifact/qunshao-msgengine-4.18.42-qs.0.zip
@@ -103,7 +105,8 @@ jobs:
           test -s protocol-resource/qunshao-msgengine/napcat.mjs
           test -s protocol-resource/qunshao-msgengine/loadNapCat.js
           test -s protocol-resource/qunshao-msgengine/package.json
-          printf '{"schema":1,"version":"4.18.42-qs.0","entry_file":"napcat.mjs"}\n' > protocol-resource/qunshao-msgengine/manifest.json
+          test -n "$MSGENGINE_DIGEST"
+          printf '{"schema":1,"version":"4.18.42-qs.0","digest":"%s","entry_file":"napcat.mjs"}\n' "$MSGENGINE_DIGEST" > protocol-resource/qunshao-msgengine/manifest.json
           test -s protocol-resource/qunshao-msgengine/manifest.json
       - name: package-app
         env:

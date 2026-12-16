@@ -81,6 +81,18 @@ func main() {
 		if err := readOnlyCommand(*cfgPath, cmd); err != nil {
 			fatal(err)
 		}
+	case "msgengine-install":
+		if err := msgengineCommand(*cfgPath, "install"); err != nil {
+			fatal(err)
+		}
+	case "msgengine-restore":
+		if err := msgengineCommand(*cfgPath, "restore"); err != nil {
+			fatal(err)
+		}
+	case "msgengine-status":
+		if err := msgengineCommand(*cfgPath, "status"); err != nil {
+			fatal(err)
+		}
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -137,8 +149,12 @@ func usage() {
   app     -c config.yaml --managed   由原生宿主壳拉起：不弹浏览器，打印 JSON 握手行；
                                      QUNSHAO_PARENT_PID 指定的父进程退出即随之收尾
   app     -c config.yaml --cleanup   只清理上次运行遗留的伴随进程
+  msgengine-status         查询消息引擎安装状态
+  msgengine-install -c ... 安装随应用附带的消息引擎并写入连接配置
+  msgengine-restore        还原 QQ 入口并删除消息引擎文件
   status  -c config.yaml   最近24小时统计
-  digest  -c config.yaml   打印一份日报`)
+  digest  -c config.yaml   打印一份日报
+  msgengine-restore        还原 QQ 入口并删除消息引擎文件`)
 }
 
 func fatal(err error) {
@@ -152,4 +168,15 @@ func mustAbs(p string) string {
 		return p
 	}
 	return abs
+}
+
+// msgengineCommand installs, restores, or reports the bundled macOS message engine.
+// The payload source is intentionally not user-supplied: it may only come from the
+// engine bundle's Resources directory or from a file alongside the executable.
+func msgengineCommand(cfgPath, action string) error {
+	runner, err := newMsgEngineRunner(cfgPath)
+	if err != nil {
+		return err
+	}
+	return runner.run(action, os.Stdout)
 }
