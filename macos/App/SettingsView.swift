@@ -170,7 +170,7 @@ struct SettingsView: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("群哨消息引擎文件会被删除，消息将停止收发。")
+            Text("群哨消息引擎文件会被删除，受管 QQ 会被停止；消息将停止收发。")
         }
     }
 
@@ -281,7 +281,7 @@ struct SettingsView: View {
         errorText = nil
         do {
             try await model.restoreQQ()
-            notice = "QQ 入口已还原，消息引擎文件已删除。"
+            notice = "QQ 入口已还原，消息引擎文件已删除，受管 QQ 已停止。"
         } catch {
             errorText = error.localizedDescription
         }

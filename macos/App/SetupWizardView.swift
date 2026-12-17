@@ -17,6 +17,9 @@ struct SetupWizardView: View {
     @State private var confirmSinkChange = false
     @State private var confirmDisableDryRun = false
     @State private var confirmation: WizardConfirmation?
+    @Environment(\.openURL) private var openURL
+
+    private let officialQQURL = URL(string: "https://im.qq.com/macqq/")!
 
     private struct WizardConfirmation: Identifiable {
         let id = UUID()
@@ -49,6 +52,42 @@ struct SetupWizardView: View {
                     }
                 }
 
+                if draft.step == .sourceAccessToken {
+                    Section {
+                        LabeledContent {
+                            HStack(spacing: 8) {
+                                Text(model.isQQApplicationInstalled ? "已检测到" : "未检测到")
+                                if !model.isQQApplicationInstalled {
+                                    Button("打开官方 QQ 下载页") {
+                                        openURL(officialQQURL)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text("本机 QQ")
+                        }
+                        LabeledContent {
+                            HStack(spacing: 8) {
+                                Text(engineStatusDescription)
+                                Button("刷新状态") {
+                                    Task {
+                                        await model.refreshStatus()
+                                        await model.refreshMessageEngineStatus()
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text("消息引擎")
+                        }
+                    } header: {
+                        Text("安装准备")
+                    } footer: {
+                        Text("重启后受管 QQ 会启动；首次登录请在 QQ 里扫码，连接状态稍后自动检查。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 Section {
                     HStack {
                         if draft.step != .allowGroups {
@@ -58,8 +97,10 @@ struct SetupWizardView: View {
                         Button("稍后配置") { onLater() }
                             .disabled(isSaving)
                         if draft.step == .sourceAccessToken {
-                            Button("保存配置") { Task { await save() } }
-                                .disabled(isSaving || !draft.isReadyToSave)
+                            Button(isSaving ? "正在保存并安装…" : "保存配置") {
+                                Task { await save() }
+                            }
+                            .disabled(isSaving || !draft.isReadyToSave)
                         } else {
                             Button("下一步") { nextStep() }
                                 .disabled(!draft.canAdvance(from: draft.step) || isSaving)
@@ -76,6 +117,10 @@ struct SetupWizardView: View {
             // 避免读屏或自动化操作到被遮住的控件。
             .accessibilityHidden(savedAck != nil)
             .allowsHitTesting(savedAck == nil)
+            .onChange(of: draft.step) { _, newStep in
+                guard newStep == .sourceAccessToken else { return }
+                Task { await model.refreshMessageEngineStatus() }
+            }
             .alert(item: $confirmation) { item in
                 Alert(
                     title: Text("这个操作会改变群哨的行为"),
@@ -133,10 +178,6 @@ struct SetupWizardView: View {
         case .sourceAccessToken:
             SecureField("消息引擎访问令牌", text: $draft.sourceAccessToken)
             Text("这个令牌必须与消息引擎配置一致，用于群哨接收群消息。")
-            LabeledContent("消息引擎连接", value: model.connected ? "当前在线" : "保存并重启后检查")
-            Button("查看当前连接状态") {
-                Task { await model.refreshStatus() }
-            }
             if !configDirectory.isEmpty {
                 Button("在 Finder 中查看配置文件") { openConfigFile() }
             }
@@ -169,6 +210,10 @@ struct SetupWizardView: View {
             if confirmSinkChange { request.confirmSinkChange = true }
             if confirmDisableDryRun { request.confirmDisableDryRun = true }
             let ack = try await model.postConfig(request)
+            guard ack.saved else {
+                throw MessageEngineCommandError.failed("配置未保存，消息引擎未安装")
+            }
+            try await model.installMessageEngine()
             errorText = nil
             confirmSinkChange = false
             confirmDisableDryRun = false
@@ -205,7 +250,7 @@ struct SetupWizardView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
-                Text("新配置需要重启引擎后生效。现在重启会短暂断开消息引擎连接。")
+                Text("重启后受管 QQ 会启动；首次登录请在 QQ 里扫码，连接状态稍后自动检查。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -242,5 +287,15 @@ struct SetupWizardView: View {
             url = URL(fileURLWithPath: configDirectory)
         }
         NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    private var engineStatusDescription: String {
+        guard let status = model.messageEngineStatus else {
+            return "未知"
+        }
+        if status.installed, let version = status.version, !version.isEmpty {
+            return "已安装 \(version)"
+        }
+        return status.installed ? "已安装" : "未安装"
     }
 }
