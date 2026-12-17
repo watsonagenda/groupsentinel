@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -133,7 +132,7 @@ func TestWatchParentCancelsContextWhenParentExits(t *testing.T) {
 	parentAliveFn = func(int) bool { return false }
 	t.Cleanup(func() { parentAliveFn = oldParentAliveFn })
 
-	pid := os.Getpid() + 1
+	pid := 12345
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
