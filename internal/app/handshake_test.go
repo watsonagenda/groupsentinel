@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -130,14 +129,11 @@ func TestShouldCleanupStale(t *testing.T) {
 // 看门狗不能只打日志。父进程消失后必须取消运行上下文，让 runCtx 走
 // `收到退出信号，正在收尾` 的完整关闭路径，否则伴随进程会残留。
 func TestWatchParentCancelsContextWhenParentExits(t *testing.T) {
-	helper := exec.Command("/bin/sh", "-c", "exit 0")
-	if err := helper.Start(); err != nil {
-		t.Fatal(err)
-	}
-	pid := helper.Process.Pid
-	if err := helper.Wait(); err != nil {
-		t.Fatal(err)
-	}
+	oldParentAliveFn := parentAliveFn
+	parentAliveFn = func(int) bool { return false }
+	t.Cleanup(func() { parentAliveFn = oldParentAliveFn })
+
+	pid := os.Getpid() + 1
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 

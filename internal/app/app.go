@@ -71,8 +71,11 @@ func emitHandshake(u string, tokenPath string, cfgPath string) error {
 
 // parentPidAlive 报告 pid 是否是一个活着的进程。pid<=0 一律视为不成立。
 func parentPidAlive(pid int) bool {
-	return supervisor.ProcessAlive(pid)
+	return parentAliveFn(pid)
 }
+
+// parentAliveFn 可在测试中替换，隔离平台进程语义。
+var parentAliveFn = supervisor.ProcessAlive
 
 // parentPidFromEnv 读取宿主壳传入的父进程 pid（Swift 用 Process 拉起引擎时设置）。
 // 未设置或非法都返回 0，表示「不处于被托管模式」。
