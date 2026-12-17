@@ -43,12 +43,13 @@ public struct MessageEngineCommand: Sendable {
             while process.isRunning {
                 try await Task.sleep(nanoseconds: 50_000_000)
             }
+            let exitStatus = process.terminationStatus
             let stdout = String(data: await stdoutData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let stderr = String(data: await stderrData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-            guard status == 0 else {
+            guard exitStatus == 0 else {
                 throw MessageEngineCommandError.failed(stderr.isEmpty ? stdout : stderr)
             }
             return stdout
