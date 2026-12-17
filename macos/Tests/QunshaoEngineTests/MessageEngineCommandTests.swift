@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 @testable import QunshaoEngine
 
 /// 消息引擎生命周期命令只允许固定动作：直接执行打包引擎，不经过 shell。
@@ -26,6 +27,19 @@ final class MessageEngineCommandTests: XCTestCase {
         try String(contentsOf: url, encoding: .utf8)
             .split(whereSeparator: { $0.isNewline })
             .map(String.init)
+    }
+
+    private struct FileIdentity: Equatable {
+        let device: UInt64
+        let fileNumber: UInt64
+    }
+
+    private func fileIdentity(at path: String) throws -> FileIdentity {
+        var info = stat()
+        guard stat(path, &info) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        return FileIdentity(device: info.st_dev, fileNumber: info.st_ino)
     }
 
     func testActionTypeOnlyAllowsStatusAndInstall() {
@@ -104,10 +118,11 @@ final class MessageEngineCommandTests: XCTestCase {
             ["3", "msgengine-install", "-c", "config.yaml"]
         )
         XCTAssertEqual(
-            try String(contentsOf: cwdFile, encoding: .utf8)
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-            URL(fileURLWithPath: tempDir.resolvingSymlinksInPath().path)
-                .standardizedFileURL.path
+            try fileIdentity(
+                at: try String(contentsOf: cwdFile, encoding: .utf8)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            ),
+            try fileIdentity(at: tempDir.path)
         )
     }
 
