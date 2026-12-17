@@ -106,7 +106,8 @@ final class MessageEngineCommandTests: XCTestCase {
         XCTAssertEqual(
             try String(contentsOf: cwdFile, encoding: .utf8)
                 .trimmingCharacters(in: .whitespacesAndNewlines),
-            tempDir.resolvingSymlinksInPath().path
+            URL(fileURLWithPath: tempDir.resolvingSymlinksInPath().path)
+                .standardizedFileURL.path
         )
     }
 
