@@ -435,56 +435,64 @@ private struct HorizontalBoardLanes: View {
     let onReview: (Card, Lane) -> Void
 
     var body: some View {
-        ScrollView([.horizontal, .vertical]) {
-            HStack(alignment: .top, spacing: Spacing.l) {
-                ForEach(BoardModel.laneOrder, id: \.self) { lane in
-                    VStack(alignment: .leading, spacing: Spacing.m) {
-                        HStack(spacing: Spacing.s) {
-                            Circle()
-                                .fill(lane.boardColor)
-                                .frame(width: Spacing.s, height: Spacing.s)
-                                .accessibilityHidden(true)
-                            Text(LaneText.name(lane))
-                                .font(TypographyRole.heading.font)
-                            Text("\(board.count(in: lane))")
-                                .font(TypographyRole.caption.font.monospacedDigit())
-                                .foregroundStyle(DesignColor.textSecondary)
-                            Spacer()
-                        }
-                        .padding(.horizontal, Spacing.m)
-                        .padding(.vertical, Spacing.s)
-                        .background(
-                            RoundedRectangle(cornerRadius: Radius.control)
-                                .fill(DesignColor.separator.opacity(0.35))
-                        )
-
-                        let cards = board.cards(in: lane)
-                        if cards.isEmpty {
-                            Text("—")
-                                .font(TypographyRole.caption.font)
-                                .foregroundStyle(DesignColor.textTertiary)
-                                .padding(.vertical, Spacing.s)
-                        } else {
-                            LazyVStack(spacing: Spacing.m) {
-                                ForEach(cards) { card in
-                                    BoardCardRow(
-                                        card: card,
-                                        selected: selection.contains(card.seq),
-                                        onToggle: toggle(card),
-                                        onReview: { newLane in onReview(card, newLane) }
-                                    )
-                                    .transition(.move(edge: .top).combined(with: .opacity))
-                                }
+        // 双向 ScrollView 会把小于视口的内容居中；撑到视口尺寸后再顶左对齐，
+        // 同时保留短内容的自然留白与长列表的横向、纵向滚动能力。
+        GeometryReader { viewport in
+            ScrollView([.horizontal, .vertical]) {
+                HStack(alignment: .top, spacing: Spacing.l) {
+                    ForEach(BoardModel.laneOrder, id: \.self) { lane in
+                        VStack(alignment: .leading, spacing: Spacing.m) {
+                            HStack(spacing: Spacing.s) {
+                                Circle()
+                                    .fill(lane.boardColor)
+                                    .frame(width: Spacing.s, height: Spacing.s)
+                                    .accessibilityHidden(true)
+                                Text(LaneText.name(lane))
+                                    .font(TypographyRole.heading.font)
+                                Text("\(board.count(in: lane))")
+                                    .font(TypographyRole.caption.font.monospacedDigit())
+                                    .foregroundStyle(DesignColor.textSecondary)
+                                Spacer()
                             }
-                            .animation(Motion.snappy, value: cards.map(\.id))
+                            .padding(.horizontal, Spacing.m)
+                            .padding(.vertical, Spacing.s)
+                            .background(
+                                RoundedRectangle(cornerRadius: Radius.control)
+                                    .fill(DesignColor.separator.opacity(0.35))
+                            )
+
+                            let cards = board.cards(in: lane)
+                            if cards.isEmpty {
+                                Text("—")
+                                    .font(TypographyRole.caption.font)
+                                    .foregroundStyle(DesignColor.textTertiary)
+                                    .padding(.vertical, Spacing.s)
+                            } else {
+                                LazyVStack(spacing: Spacing.m) {
+                                    ForEach(cards) { card in
+                                        BoardCardRow(
+                                            card: card,
+                                            selected: selection.contains(card.seq),
+                                            onToggle: toggle(card),
+                                            onReview: { newLane in onReview(card, newLane) }
+                                        )
+                                        .transition(.move(edge: .top).combined(with: .opacity))
+                                    }
+                                }
+                                .animation(Motion.snappy, value: cards.map(\.id))
+                            }
                         }
+                        .frame(width: laneWidth)
                     }
-                    .frame(width: laneWidth)
                 }
+                .padding(Spacing.l)
+                .frame(
+                    minWidth: viewport.size.width,
+                    minHeight: viewport.size.height,
+                    alignment: .topLeading
+                )
             }
-            .padding(Spacing.l)
         }
-        .defaultScrollAnchor(.topLeading)
     }
 
     private func toggle(_ card: Card) -> () -> Void {
