@@ -195,6 +195,9 @@ func TestMsgEngineInstallVersionChange(t *testing.T) {
 	if got := readState(t, f.state); got.OriginalMain != "./application.asar/app_launcher/index.js" {
 		t.Fatalf("upgrade lost original main: %#v", got)
 	}
+	if got.InstalledAt.IsZero() {
+		t.Fatal("upgrade from pre-1 state must preserve or repair installed_at")
+	}
 	backup, err := os.ReadFile(f.backup)
 	if err != nil {
 		t.Fatal(err)

@@ -191,6 +191,9 @@ func upgradeInstall(
 		}
 	}
 	st := before
+	if st.InstalledAt.IsZero() {
+		st.InstalledAt = opts.Now.UTC()
+	}
 	st.PatchedPackageSHA = sha256Hex(patchedPackage(raw, nextMain))
 	st.Version = opts.Source.version
 	st.SourceDigest = opts.Source.digest
