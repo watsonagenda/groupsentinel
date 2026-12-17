@@ -11,14 +11,18 @@ import (
 )
 
 // OneBotConfigPath returns NapCat's default connection-config location.
-// It lives under Application Support because the payload may be installed into a
-// container that the engine can discover through its own path wrapper.
+// The managed payload runs inside QQ's sandboxed container, so its per-user
+// NapCat state is relative to that container rather than the real home.
 func OneBotConfigPath(p Paths) string {
-	home := p.HomeDir
-	if home == "" {
-		home, _ = os.UserHomeDir()
+	root := p.ContainerDir
+	if root == "" {
+		home := p.HomeDir
+		if home == "" {
+			home, _ = os.UserHomeDir()
+		}
+		root = filepath.Join(home, "Library", "Containers", "com.tencent.qq", "Data")
 	}
-	return filepath.Join(home, "Library", "Application Support", "QQ", "NapCat", "config", onebotName)
+	return filepath.Join(root, "Library", "Application Support", "QQ", "NapCat", "config", onebotName)
 }
 
 // OneBotConfigFor returns the reverse-WebSocket payload used by the installed engine.

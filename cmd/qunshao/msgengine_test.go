@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -252,6 +253,56 @@ account:
 	}
 	if got := strings.Join(qq.Command, "\x00"); got != strings.Join(wantCommand, "\x00") {
 		t.Fatalf("重复安装后受管 QQ 命令 = %#v，期望不重复追加", qq.Command)
+	}
+}
+
+func TestMsgEngineInstallWritesOneBotConfigToQQContainer(t *testing.T) {
+	prepareResourceBundle(t)
+	dir := t.TempDir()
+	qqApp := newQQAppFixture(t, dir)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	writeTestConfig(t, cfgPath, `
+rules:
+  group_allowlist: ["123456"]
+sink:
+  group_id: "654321"
+source:
+  host: 127.0.0.1
+  port: 8091
+  access_token: "unit-test-access-token"
+llm:
+  provider: off
+account:
+  bot_qq: "987654"
+`)
+
+	if err := installMsgEngine(t, cfgPath, qqApp); err != nil {
+		t.Fatalf("安装失败：%v", err)
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	container := filepath.Join(dir, "Container")
+	path := msgengine.OneBotConfigPath(msgengine.Paths{
+		ContainerDir: container,
+		HomeDir:      dir,
+	})
+	onebot, err := msgengine.ReadOneBotConfig(path)
+	if err != nil {
+		t.Fatalf("读取 QQ 容器内的连接配置失败：%v", err)
+	}
+	client := onebot.Network.WebSocketClients[0]
+	if client.Token != cfg.Source.AccessToken {
+		t.Fatalf("连接配置令牌与引擎配置不一致")
+	}
+	if client.URL != "ws://127.0.0.1:8091" {
+		t.Fatalf("连接配置 URL = %q，期望 ws://127.0.0.1:8091", client.URL)
+	}
+	legacyPath := filepath.Join(dir, "Library", "Application Support", "QQ", "NapCat", "config", "onebot11.json")
+	if _, err := os.Stat(legacyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("连接配置不应写入普通用户目录：%v", err)
 	}
 }
 
