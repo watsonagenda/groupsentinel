@@ -6,7 +6,7 @@ public struct RestoreQQAction: Sendable {
     private let workingDirectory: URL
 
     public init?(binaryURL: URL?, workingDirectory: URL) {
-        guard let binaryURL, !workingDirectory.path.isEmpty else { return nil }
+        guard let binaryURL, workingDirectory.isFileURL, !workingDirectory.path.isEmpty else { return nil }
         self.binaryURL = binaryURL
         self.workingDirectory = workingDirectory
     }
