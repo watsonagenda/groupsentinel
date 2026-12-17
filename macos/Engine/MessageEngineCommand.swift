@@ -18,7 +18,7 @@ public struct MessageEngineCommand: Sendable {
 
     private let timeoutOverride: TimeInterval?
 
-    public init(
+    public init?(
         binaryURL: URL?,
         workingDirectory: URL,
         timeout: TimeInterval? = nil
