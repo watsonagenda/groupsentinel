@@ -137,16 +137,18 @@ func TestWatchParentCancelsContextWhenParentExits(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	done := make(chan struct{})
+	stopped := make(chan struct{}, 1)
+	stop := func() {
+		cancel()
+		stopped <- struct{}{}
+	}
 	go func() {
-		watchParent(ctx, pid, 10*time.Millisecond, func(string, ...any) {}, cancel)
-		close(done)
+		watchParent(ctx, pid, 10*time.Millisecond, func(string, ...any) {}, stop)
 	}()
 	select {
-	case <-ctx.Done():
-	case <-done:
+	case <-stopped:
 		if ctx.Err() == nil {
-			t.Fatal("看门狗应在父进程消失后取消 context")
+			t.Fatal("停止回调必须取消运行上下文")
 		}
 	case <-time.After(time.Second):
 		t.Fatal("父进程消失后 context 未被取消")
