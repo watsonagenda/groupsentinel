@@ -60,16 +60,16 @@ final class EngineProcessTests: XCTestCase {
         """)
         let process = EngineProcess(binaryURL: script, workingDirectory: tempDir)
         let expectation = expectation(description: "handshake")
-        var configPath = ""
+        let configPath = ConfigPathBox()
         try process.start(onHandshake: { handshake in
-            configPath = handshake.configPath
+            configPath.value = handshake.configPath
             expectation.fulfill()
         }, onExit: { _ in })
         wait(for: [expectation], timeout: 5)
         _ = process.stop(gracePeriod: 5)
 
-        XCTAssertTrue(configPath.hasPrefix(tempDir.resolvingSymlinksInPath().path),
-                      "配置目录必须与壳选择的 cwd 一致，实际 \(configPath)")
+        XCTAssertTrue(configPath.value.hasPrefix(tempDir.resolvingSymlinksInPath().path),
+                      "配置目录必须与壳选择的 cwd 一致，实际 \(configPath.value)")
     }
 
     func testStopKillsStubbornProcessAfterGrace() throws {
@@ -148,6 +148,15 @@ final class ExitCodeBox: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: Int32 = 0
     var value: Int32 {
+        get { lock.lock(); defer { lock.unlock() }; return stored }
+        set { lock.lock(); stored = newValue; lock.unlock() }
+    }
+}
+
+final class ConfigPathBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored = ""
+    var value: String {
         get { lock.lock(); defer { lock.unlock() }; return stored }
         set { lock.lock(); stored = newValue; lock.unlock() }
     }
