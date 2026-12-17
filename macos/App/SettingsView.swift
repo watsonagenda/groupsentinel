@@ -98,6 +98,7 @@ struct SettingsView: View {
                 HStack {
                     Button("保存画像") { Task { await saveProfile() } }
                     Button("清空生成画像", role: .destructive) { confirmClearProfile = true }
+                        .buttonStyle(.borderedProminent)
                         .tint(DesignColor.danger)
                 }
             } header: {
