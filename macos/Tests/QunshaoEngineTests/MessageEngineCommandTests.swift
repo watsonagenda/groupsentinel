@@ -67,6 +67,19 @@ final class MessageEngineCommandTests: XCTestCase {
         var errorDescription: String? { "命令在测试超时内没有退出" }
     }
 
+    private func waitUntil(seconds: TimeInterval, _ condition: @escaping @Sendable () -> Bool) async throws -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if condition() { return true }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return condition()
+    }
+
+    private func isProcessAlive(_ pid: Int32) -> Bool {
+        kill(pid, 0) == 0 || errno == EPERM
+    }
+
     func testActionTypeOnlyAllowsStatusAndInstall() {
         let actions: [MessageEngineCommand.Action] = [.status, .install]
 
@@ -129,6 +142,39 @@ final class MessageEngineCommandTests: XCTestCase {
             box.value = try await command.run(.status)
         }
         XCTAssertEqual(box.value, "")
+    }
+
+    func testHungStatusCommandIsTerminatedAtTimeout() async throws {
+        let pidFile = tempDir.appendingPathComponent("pid.txt")
+        let script = try makeFakeEngine(#"""
+        printf '%s\n' "$$" > "\#(pidFile.path)"
+        trap '' TERM
+        echo status-start
+        while :; do sleep 0.05; done
+        """#)
+        let command = try XCTUnwrap(
+            MessageEngineCommand(
+                binaryURL: script,
+                workingDirectory: tempDir,
+                timeout: 0.2
+            )
+        )
+
+        do {
+            _ = try await command.run(.status)
+            XCTFail("阻塞命令必须超时")
+        } catch let error as MessageEngineCommandError {
+            XCTAssertEqual(error.localizedDescription, "消息引擎命令超时")
+        }
+
+        let pid = try Int32(
+            String(contentsOf: pidFile, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        )!
+        XCTAssertTrue(
+            try await waitUntil(seconds: 3) { !self.isProcessAlive(pid) },
+            "SIGKILL 后不得留下进程"
+        )
     }
 
     func testInstallPassesFixedConfigArgumentAndSurfacesErrorText() async throws {

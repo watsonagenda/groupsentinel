@@ -16,14 +16,22 @@ public struct MessageEngineCommand: Sendable {
     private let binaryURL: URL
     private let workingDirectory: URL
 
-    public init?(binaryURL: URL?, workingDirectory: URL) {
+    private let timeoutOverride: TimeInterval?
+
+    public init(
+        binaryURL: URL?,
+        workingDirectory: URL,
+        timeout: TimeInterval? = nil
+    ) {
         guard let binaryURL, binaryURL.isFileURL else { return nil }
         guard workingDirectory.isFileURL, !workingDirectory.path.isEmpty else { return nil }
         self.binaryURL = binaryURL
         self.workingDirectory = workingDirectory
+        self.timeoutOverride = timeout
     }
 
     public func run(_ action: Action) async throws -> String {
+        let timeout = timeoutOverride ?? Self.defaultTimeout(for: action)
         let process = Process()
         process.executableURL = binaryURL
         process.arguments = arguments(for: action)
@@ -37,13 +45,26 @@ public struct MessageEngineCommand: Sendable {
         try process.run()
 
         do {
-            async let stdoutData = readToEnd(stdoutPipe.fileHandleForReading)
-            async let stderrData = readToEnd(stderrPipe.fileHandleForReading)
-
-            while process.isRunning {
+            let deadline = Date().addingTimeInterval(timeout)
+            while process.isRunning && Date() < deadline {
                 try await Task.sleep(nanoseconds: 50_000_000)
             }
+            if process.isRunning {
+                process.terminate()
+                let graceDeadline = Date().addingTimeInterval(1)
+                while process.isRunning && Date() < graceDeadline {
+                    try await Task.sleep(nanoseconds: 50_000_000)
+                }
+                if process.isRunning {
+                    kill(process.processIdentifier, SIGKILL)
+                }
+                stdoutPipe.fileHandleForReading.readabilityHandler = nil
+                stderrPipe.fileHandleForReading.readabilityHandler = nil
+                throw MessageEngineCommandError.timeout
+            }
             let exitStatus = process.terminationStatus
+            let stdoutData = await readToEnd(stdoutPipe.fileHandleForReading)
+            let stderrData = await readToEnd(stderrPipe.fileHandleForReading)
             let stdout = String(data: await stdoutData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let stderr = String(data: await stderrData, encoding: .utf8)?
@@ -58,6 +79,13 @@ public struct MessageEngineCommand: Sendable {
                 process.terminate()
             }
             throw error
+        }
+    }
+
+    private static func defaultTimeout(for action: Action) -> TimeInterval {
+        switch action {
+        case .status: return 3
+        case .install: return 30
         }
     }
 
@@ -88,11 +116,14 @@ public struct MessageEngineCommand: Sendable {
 
 public enum MessageEngineCommandError: LocalizedError {
     case failed(String)
+    case timeout
 
     public var errorDescription: String? {
         switch self {
         case .failed(let message):
             return message.isEmpty ? "消息引擎命令执行失败" : message
+        case .timeout:
+            return "消息引擎命令超时"
         }
     }
 }
