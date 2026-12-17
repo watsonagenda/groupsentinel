@@ -274,7 +274,10 @@ final class EngineViewModel: ObservableObject {
     }
 
     func refreshMessageEngineStatus() async {
-        messageEngineStatus = try? await runMessageEngineCommand(.status)
+        let status = try? await runMessageEngineCommand(.status)
+        messageEngineStatus = status.flatMap { raw in
+            try? JSONDecoder().decode(MessageEngineCommand.Status.self, from: Data(raw.utf8))
+        }
         isQQApplicationInstalled = FileManager.default.fileExists(
             atPath: URL(fileURLWithPath: "/Applications/QQ.app", isDirectory: true).path
         )
