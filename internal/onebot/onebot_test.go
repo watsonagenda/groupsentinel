@@ -13,6 +13,18 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func waitUntilConnected(t *testing.T, s *Server) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if s.Connected() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("客户端已连接，但服务端尚未登记连接")
+}
+
 func TestExtractText(t *testing.T) {
 	cases := []struct {
 		name string
@@ -199,6 +211,7 @@ func TestCallEchoAndGroupName(t *testing.T) {
 		t.Fatal("连不上服务")
 	}
 	defer conn.Close()
+	waitUntilConnected(t, s)
 
 	// 客户端侧：收到 API 请求 -> 回一封带同样 echo 的响应
 	go func() {
@@ -336,6 +349,7 @@ func TestGroupListRoundTrip(t *testing.T) {
 		t.Fatal("连不上服务")
 	}
 	defer conn.Close()
+	waitUntilConnected(t, s)
 
 	go func() {
 		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
