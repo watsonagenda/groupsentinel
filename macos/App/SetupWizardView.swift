@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import QunshaoEngine
 
-/// 首次启动向导：白名单 → 目标群/演练 → 模型 → 协议端令牌。
+/// 首次启动向导：白名单 → 目标群/演练 → 模型 → 消息引擎令牌。
 /// 校验提示来自纯状态机；保存结果由服务端裁决。
 struct SetupWizardView: View {
     @ObservedObject var model: EngineViewModel
@@ -131,9 +131,9 @@ struct SetupWizardView: View {
             TextField("模型名称", text: $draft.llmModel)
             Text("消息正文会发送到你配置的模型服务；如果模型在云端，就会离开本机。")
         case .sourceAccessToken:
-            SecureField("协议端访问令牌", text: $draft.sourceAccessToken)
-            Text("这个令牌必须与协议端配置一致，用于引擎接收群消息。")
-            LabeledContent("协议端连接", value: model.connected ? "当前在线" : "保存并重启后检查")
+            SecureField("消息引擎访问令牌", text: $draft.sourceAccessToken)
+            Text("这个令牌必须与消息引擎配置一致，用于群哨接收群消息。")
+            LabeledContent("消息引擎连接", value: model.connected ? "当前在线" : "保存并重启后检查")
             Button("查看当前连接状态") {
                 Task { await model.refreshStatus() }
             }
@@ -148,7 +148,7 @@ struct SetupWizardView: View {
         case .allowGroups: return "第 1 步 · 监控群白名单"
         case .sinkAndDryRun: return "第 2 步 · 唯一目标群与演练"
         case .llm: return "第 3 步 · 模型服务"
-        case .sourceAccessToken: return "第 4 步 · 协议端令牌"
+        case .sourceAccessToken: return "第 4 步 · 登录 QQ"
         }
     }
 
@@ -205,7 +205,7 @@ struct SetupWizardView: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
-                Text("新配置需要重启引擎后生效。现在重启会短暂断开协议端连接。")
+                Text("新配置需要重启引擎后生效。现在重启会短暂断开消息引擎连接。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

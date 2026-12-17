@@ -128,11 +128,11 @@ public struct SetupWizardDraft: Equatable, Sendable {
                 return nil
             }
             if token.caseInsensitiveCompare(Self.sourceAccessTokenPlaceholder) == .orderedSame {
-                return "请替换模板里的协议端访问令牌"
+                return "请替换模板里的消息引擎访问令牌"
             }
             if token.utf8.count < 8 || token.utf8.count > 256 ||
                 token.contains(where: { $0.isWhitespace || $0.isNewline }) {
-                return "协议端令牌需为 8–256 个非空白字符"
+                return "消息引擎令牌需为 8–256 个非空白字符"
             }
             return nil
         }

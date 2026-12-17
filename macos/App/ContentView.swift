@@ -1,7 +1,7 @@
 import SwiftUI
 import QunshaoEngine
 
-/// 第 1 步的最小界面：引擎是否在线、版本、协议端连接、待定数。
+/// 第 1 步的最小界面：引擎是否在线、版本、消息引擎连接、待定数。
 struct ContentView: View {
     @ObservedObject var model: EngineViewModel
 
@@ -27,7 +27,7 @@ struct ContentView: View {
             if case .running(let handshake) = model.state {
                 VStack(alignment: .leading, spacing: 6) {
                     row("引擎版本", model.engineVersion.isEmpty ? handshake.version : model.engineVersion)
-                    row("协议端", model.connected ? "在线" : "离线")
+                    row("消息引擎", model.connected ? "在线" : "离线")
                     row("待定", "\(model.pending) 条")
                     configDirectoryRow((handshake.configPath as NSString).deletingLastPathComponent)
                 }

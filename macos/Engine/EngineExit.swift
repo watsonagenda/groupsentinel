@@ -46,13 +46,13 @@ public enum EngineExit {
         case SIGKILL:
             return EngineExitInfo(
                 title: "引擎已退出",
-                detail: "引擎被强制结束，没来得及收尾。可能影响协议端连接，建议重启引擎。",
+                detail: "引擎被强制结束，没来得及收尾。可能影响消息引擎连接，建议重启引擎。",
                 actions: [.restart, .openLog]
             )
         default:
             return EngineExitInfo(
                 title: "引擎已退出（退出码 \(code)）",
-                detail: "引擎异常结束了。详情见引擎日志（app-console.log）；多数情况是配置或协议端问题。",
+                detail: "引擎异常结束了。详情见引擎日志（app-console.log）；多数情况是配置或消息引擎问题。",
                 actions: [.restart, .openLog]
             )
         }
