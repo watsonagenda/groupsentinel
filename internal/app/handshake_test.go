@@ -145,7 +145,9 @@ func TestWatchParentCancelsContextWhenParentExits(t *testing.T) {
 	select {
 	case <-ctx.Done():
 	case <-done:
-		t.Fatal("看门狗应在父进程消失后取消 context")
+		if ctx.Err() == nil {
+			t.Fatal("看门狗应在父进程消失后取消 context")
+		}
 	case <-time.After(time.Second):
 		t.Fatal("父进程消失后 context 未被取消")
 	}
