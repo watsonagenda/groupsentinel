@@ -55,4 +55,8 @@ final class RestoreQQTests: XCTestCase {
     func testEmptyWorkingDirectoryIsRejected() throws {
         XCTAssertNil(RestoreQQAction(binaryURL: tempDir, workingDirectory: URL(fileURLWithPath: "")))
     }
+
+    func testRootURLIsAcceptedBecauseProcessNeedsAWorkingDirectory() throws {
+        XCTAssertNotNil(RestoreQQAction(binaryURL: tempDir, workingDirectory: URL(fileURLWithPath: "/")))
+    }
 }
