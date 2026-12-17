@@ -1,0 +1,143 @@
+import XCTest
+@testable import QunshaoEngine
+
+/// 消息引擎生命周期命令只允许固定动作：直接执行打包引擎，不经过 shell。
+final class MessageEngineCommandTests: XCTestCase {
+    private var tempDir: URL!
+
+    override func setUpWithError() throws {
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qunshao-msgengine-command-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    private func makeFakeEngine(_ body: String, in directory: URL? = nil) throws -> URL {
+        let url = (directory ?? tempDir).appendingPathComponent("fake-engine")
+        try ("#!/bin/sh\n" + body).write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        return url
+    }
+
+    private func lines(at url: URL) throws -> [String] {
+        try String(contentsOf: url, encoding: .utf8)
+            .split(whereSeparator: { $0.isNewline })
+            .map(String.init)
+    }
+
+    func testActionTypeOnlyAllowsStatusAndInstall() {
+        let actions: [MessageEngineCommand.Action] = [.status, .install]
+
+        for action in actions {
+            switch action {
+            case .status, .install:
+                break
+            }
+        }
+        XCTAssertEqual(actions.count, 2)
+    }
+
+    func testStatusRunsFixedCommandAndDecodesState() async throws {
+        let script = try makeFakeEngine(#"""
+        printf '%s\n' "$#" "$@" > "${0%/*}/args.txt"
+        printf '%s\n' '{"schema":1,"version":"4.18.42-qs.0","installed":true,"restorable":true}'
+        """#)
+        let argsFile = script.deletingLastPathComponent().appendingPathComponent("args.txt")
+
+        let command = try XCTUnwrap(
+            MessageEngineCommand(binaryURL: script, workingDirectory: tempDir)
+        )
+        let action: MessageEngineCommand.Action = .status
+        let output = try await command.run(action)
+        let status = try JSONDecoder().decode(
+            MessageEngineCommand.Status.self,
+            from: Data(output.utf8)
+        )
+
+        XCTAssertEqual(status.version, "4.18.42-qs.0")
+        XCTAssertTrue(status.installed)
+        XCTAssertTrue(status.restorable)
+        XCTAssertEqual(try lines(at: argsFile), ["1", "msgengine-status"])
+    }
+
+    func testUninstalledStatusWithoutVersionStillDecodes() async throws {
+        let script = try makeFakeEngine(#"printf '%s\n' '{"schema":1,"installed":false,"restorable":false}'"#)
+        let command = try XCTUnwrap(
+            MessageEngineCommand(binaryURL: script, workingDirectory: tempDir)
+        )
+
+        let output = try await command.run(.status)
+        let status = try JSONDecoder().decode(
+            MessageEngineCommand.Status.self,
+            from: Data(output.utf8)
+        )
+
+        XCTAssertFalse(status.installed)
+        XCTAssertFalse(status.restorable)
+    }
+
+    func testInstallPassesFixedConfigArgumentAndSurfacesErrorText() async throws {
+        let script = try makeFakeEngine(#"""
+        printf '%s\n' "$#" "$@" > "${0%/*}/args.txt"
+        printf '%s\n' "$(pwd -P)" > "${0%/*}/cwd.txt"
+        printf '%s\n' '安装失败：缺少有效访问令牌' >&2
+        exit 1
+        """#)
+        let argsFile = script.deletingLastPathComponent().appendingPathComponent("args.txt")
+        let cwdFile = script.deletingLastPathComponent().appendingPathComponent("cwd.txt")
+        let command = try XCTUnwrap(
+            MessageEngineCommand(binaryURL: script, workingDirectory: tempDir)
+        )
+
+        do {
+            _ = try await command.run(.install)
+            XCTFail("非零退出必须抛错")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "安装失败：缺少有效访问令牌")
+        }
+
+        XCTAssertEqual(
+            try lines(at: argsFile),
+            ["3", "msgengine-install", "-c", "config.yaml"]
+        )
+        XCTAssertEqual(
+            try String(contentsOf: cwdFile, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+            tempDir.resolvingSymlinksInPath().path
+        )
+    }
+
+    func testNonFileURLsAreRejected() throws {
+        let script = try makeFakeEngine("exit 0")
+        let invalid = try XCTUnwrap(URL(string: "https://example.invalid/qunshao-engine"))
+
+        XCTAssertNil(MessageEngineCommand(binaryURL: invalid, workingDirectory: tempDir))
+        XCTAssertNil(MessageEngineCommand(binaryURL: script, workingDirectory: invalid))
+        XCTAssertNil(MessageEngineCommand(binaryURL: nil, workingDirectory: tempDir))
+    }
+
+    func testEmptyWorkingDirectoryIsRejected() throws {
+        let script = try makeFakeEngine("exit 0")
+        let empty = try XCTUnwrap(URL(string: "file:"))
+        XCTAssertTrue(empty.isFileURL)
+        XCTAssertTrue(empty.path.isEmpty)
+
+        XCTAssertNil(MessageEngineCommand(binaryURL: script, workingDirectory: empty))
+    }
+
+    func testExecutablePathWithShellMetacharactersIsRunDirectly() async throws {
+        let directory = tempDir.appendingPathComponent("fake $HOME; engine")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let script = try makeFakeEngine(#"printf '%s\n' direct-ok"#, in: directory)
+        let command = try XCTUnwrap(
+            MessageEngineCommand(binaryURL: script, workingDirectory: tempDir)
+        )
+
+        let output = try await command.run(.status)
+
+        XCTAssertEqual(output, "direct-ok")
+    }
+}
