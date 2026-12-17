@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 @testable import QunshaoEngine
 
 /// 用假引擎脚本测进程管理：不依赖真引擎、不依赖 SwiftUI。
@@ -31,6 +32,19 @@ final class EngineProcessTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.05)
         }
         return condition()
+    }
+
+    private struct FileIdentity: Equatable {
+        let device: Int32
+        let fileNumber: UInt64
+    }
+
+    private func fileIdentity(at path: String) throws -> FileIdentity {
+        var info = stat()
+        guard stat(path, &info) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        return FileIdentity(device: info.st_dev, fileNumber: info.st_ino)
     }
 
     func testHandshakeThenGracefulSIGTERMExit() throws {
@@ -68,8 +82,13 @@ final class EngineProcessTests: XCTestCase {
         wait(for: [expectation], timeout: 5)
         _ = process.stop(gracePeriod: 5)
 
-        XCTAssertTrue(configPath.value.hasPrefix(tempDir.resolvingSymlinksInPath().path),
-                      "配置目录必须与壳选择的 cwd 一致，实际 \(configPath.value)")
+        let configDirectory = URL(fileURLWithPath: configPath.value)
+            .deletingLastPathComponent()
+        XCTAssertEqual(
+            try fileIdentity(at: configDirectory.path),
+            try fileIdentity(at: tempDir.path),
+            "配置目录必须与壳选择的 cwd 一致，实际 \(configPath.value)"
+        )
     }
 
     func testStopKillsStubbornProcessAfterGrace() throws {
