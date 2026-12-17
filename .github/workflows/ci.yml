@@ -8,96 +8,7 @@ on:
 
 jobs:
   protocol-build:
-    runs-on: ubuntu-latest
-    env:
-      MSGENGINE_VERSION: 4.18.42-qs.0
-      NAPCAT_VERSION: 4.18.42
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9.15.9
-          run_install: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: pnpm
-          cache-dependency-path: protocol/src/pnpm-lock.yaml
-      - name: install-protocol-dependencies
-        working-directory: protocol/src
-        run: pnpm install --frozen-lockfile
-      - name: build-protocol-webui
-        working-directory: protocol/src
-        env:
-          GITHUB_TOKEN: ""
-        run: pnpm run build:webui
-      - name: build-protocol-shell
-        working-directory: protocol/src
-        env:
-          GITHUB_TOKEN: ""
-        run: |
-          pnpm run build:shell
-          pnpm --filter napcat-plugin-builtin run build
-      - name: assemble-protocol-shell
-        run: |
-          set -euo pipefail
-          mv protocol/src/packages/napcat-shell/dist protocol-build-shell
-          cd protocol-build-shell
-          npm pkg delete devDependencies
-          cp package.json "$RUNNER_TEMP/protocol-shell-package.json"
-          node "$GITHUB_WORKSPACE/protocol/baseline/apply-shell-dependency-pins.mjs" \
-            "$GITHUB_WORKSPACE/protocol/baseline/shell-dependency-versions.json" \
-            "$PWD/package.json"
-          npm install --omit=dev --no-audit --no-fund
-          cp "$RUNNER_TEMP/protocol-shell-package.json" package.json
-          rm -f package-lock.json
-          # upload-artifact@v6 excludes hidden files by default; mirror that release boundary.
-          find . -mindepth 1 -name '.*' -prune -exec rm -rf -- {} +
-          test ! -e package-lock.json
-          test ! -e node_modules/.package-lock.json
-          test -z "$(find . -mindepth 1 -name '.*' -print -quit)"
-      - name: verify-protocol-baseline
-        run: |
-          set -euo pipefail
-          manifest="$GITHUB_WORKSPACE/protocol/baseline/shell-4.18.42.sha256"
-          (
-            cd protocol-build-shell
-            find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
-          ) > /tmp/protocol-shell.actual.sha256
-          LC_ALL=C sort -k2 /tmp/protocol-shell.actual.sha256 > /tmp/protocol-shell.actual.sorted.sha256
-          LC_ALL=C sort -k2 "$manifest" > /tmp/protocol-shell.expected.sha256
-          if ! diff -u /tmp/protocol-shell.expected.sha256 /tmp/protocol-shell.actual.sorted.sha256; then
-            echo "消息引擎产物与 4.18.42 基线内容不一致；先定位源码、依赖或构建环境差异。" >&2
-            exit 1
-          fi
-      - name: package-protocol-shell
-        run: |
-          set -euo pipefail
-          dist_dir="protocol-build-shell"
-          test -s "$dist_dir/napcat.mjs"
-          test -s "$dist_dir/worker/conoutSocketWorker.mjs"
-          test -s "$dist_dir/static/index.html"
-          test -s "$dist_dir/node_modules/express/package.json"
-          test -s "$dist_dir/node_modules/ws/package.json"
-          artifact="qunshao-msgengine-${MSGENGINE_VERSION}.zip"
-          mkdir -p dist
-          (cd "$dist_dir" && zip -qr "$GITHUB_WORKSPACE/dist/$artifact" .)
-          (
-            cd dist
-            sha256sum "$artifact" | tee "$artifact.sha256"
-            {
-              echo "### Protocol build artifact"
-              echo
-              echo "- Source directory: \`$dist_dir\`"
-              echo "- Artifact: \`dist/$artifact\`"
-              echo "- SHA-256: \`$(sha256sum "$artifact" | cut -d' ' -f1)\`"
-            } >> "$GITHUB_STEP_SUMMARY"
-          )
-      - uses: actions/upload-artifact@v4
-        with:
-          name: qunshao-msgengine-${{ env.MSGENGINE_VERSION }}
-          path: dist/qunshao-msgengine-${{ env.MSGENGINE_VERSION }}.zip
-          retention-days: 7
+    uses: ./.github/workflows/protocol-build.yml
 
   test:
     needs: protocol-build
@@ -139,7 +50,7 @@ jobs:
   swift-app:
     # macOS 原生壳：Swift 单测/构建 → 引擎打包 → 零残留冒烟；Go 契约夹具是共享合同门。
     # 三道门：Go 契约夹具 → Swift 单测/构建 → 真引擎零残留冒烟。
-    needs: protocol-build
+    needs: [protocol-build, test]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

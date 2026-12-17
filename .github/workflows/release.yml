@@ -8,6 +8,8 @@ on:
     tags: ["v*"]
 
 jobs:
+  protocol-build:
+    uses: ./.github/workflows/protocol-build.yml
   build:
     runs-on: ubuntu-latest
     strategy:
@@ -40,8 +42,14 @@ jobs:
   build-swift:
     # macOS 原生壳（Swift UI + Go 引擎子进程），打包为单 .app 单 zip。
     runs-on: macos-latest
+    needs: protocol-build
     steps:
       - uses: actions/checkout@v4
+      - name: download-protocol-artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: qunshao-msgengine-4.18.42-qs.0
+          path: protocol-artifact
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25"
@@ -66,6 +74,16 @@ jobs:
         run: go build -trimpath -ldflags="-s -w" -o macos/.build/qunshao-engine ./cmd/qunshao
       - name: generate-icon
         run: python3 -I packaging/macos/gen_icon.py
+      - name: prepare-protocol-resource
+        run: |
+          set -euo pipefail
+          test -s protocol-artifact/qunshao-msgengine-4.18.42-qs.0.zip
+          rm -rf protocol-resource
+          mkdir -p protocol-resource/qunshao-msgengine
+          unzip -q protocol-artifact/qunshao-msgengine-4.18.42-qs.0.zip -d protocol-resource/qunshao-msgengine
+          test -s protocol-resource/qunshao-msgengine/napcat.mjs
+          test -s protocol-resource/qunshao-msgengine/loadNapCat.js
+          test -s protocol-resource/qunshao-msgengine/package.json
       - name: package-app
         env:
           APP_NAME: 群哨
@@ -78,6 +96,9 @@ jobs:
           chmod +x macos/scripts/package_app.sh
           macos/scripts/package_app.sh
           test -s "macos/dist/群哨.app/Contents/Resources/AppIcon.icns"
+          test -s "macos/dist/群哨.app/Contents/Resources/qunshao-msgengine/napcat.mjs"
+          test -s "macos/dist/群哨.app/Contents/Resources/qunshao-msgengine/loadNapCat.js"
+          test -s "macos/dist/群哨.app/Contents/Resources/qunshao-msgengine/package.json"
           test "$(plutil -extract CFBundleIdentifier raw -o - "macos/dist/群哨.app/Contents/Info.plist")" = "com.watsonagenda.qunshao"
           test "$(plutil -extract CFBundleShortVersionString raw -o - "macos/dist/群哨.app/Contents/Info.plist")" = "${GITHUB_REF_NAME#v}"
           unzip -Z1 dist/qunshao-macos-arm64.zip | LC_ALL=C grep -q "AppIcon.icns"
