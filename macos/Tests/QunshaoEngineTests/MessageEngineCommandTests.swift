@@ -30,7 +30,7 @@ final class MessageEngineCommandTests: XCTestCase {
     }
 
     private struct FileIdentity: Equatable {
-        let device: UInt64
+        let device: Int32
         let fileNumber: UInt64
     }
 
