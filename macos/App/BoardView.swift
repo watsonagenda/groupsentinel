@@ -97,6 +97,7 @@ struct BoardView: View {
             Task { await load() }
         }
         .searchable(text: $searchText, placement: .toolbar, prompt: "搜索消息")
+        .navigationTitle("看板")
         .onChange(of: searchText) { _, _ in
             selection.removeAll()
         }
@@ -133,28 +134,36 @@ struct BoardView: View {
     // MARK: - 顶部
 
     private var header: some View {
-        HStack(spacing: Spacing.m) {
-            Text("看板")
-                .font(TypographyRole.heading.font)
-                .foregroundStyle(DesignColor.text)
-            Text("AI 先把每条消息按理解放进泳道。")
-                .font(TypographyRole.caption.font)
-                .foregroundStyle(DesignColor.textSecondary)
-            Spacer()
-            if !selection.isEmpty {
-                Text("已选 \(selection.count) 条")
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            HStack(spacing: Spacing.m) {
+                Text("AI 先把每条消息按理解放进泳道。")
                     .font(TypographyRole.caption.font)
                     .foregroundStyle(DesignColor.textSecondary)
+                Spacer(minLength: Spacing.s)
+                scopePicker
             }
-            Menu("批量改判") {
-                ForEach(BoardModel.laneOrder, id: \.self) { lane in
-                    Button(LaneText.name(lane)) { Task { await bulkReview(to: lane) } }
+            if !selection.isEmpty {
+                HStack(spacing: Spacing.s) {
+                    Text("已选 \(selection.count) 条")
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.textSecondary)
+                        .fixedSize()
+                    Spacer(minLength: Spacing.s)
+                    Menu("批量改判") {
+                        ForEach(BoardModel.laneOrder, id: \.self) { lane in
+                            Button(LaneText.name(lane)) { Task { await bulkReview(to: lane) } }
+                        }
+                    }
+                    .fixedSize()
+                    .disabled(loading)
+                    Button("一键同意") { Task { await confirmAuto() } }
+                        .fixedSize()
+                        .disabled(loading)
+                    Button("取消选择") { selection.removeAll() }
+                        .fixedSize()
+                        .buttonStyle(.borderless)
                 }
             }
-            .disabled(selection.isEmpty || loading)
-            Button("一键同意") { Task { await confirmAuto() } }
-                .disabled(selection.isEmpty || loading)
-            scopePicker
         }
         .padding(.horizontal, Spacing.l)
         .padding(.vertical, Spacing.s)
@@ -371,10 +380,10 @@ private struct GroupedBoardList: View {
                                 .frame(width: Spacing.s, height: Spacing.s)
                                 .accessibilityHidden(true)
                             Text(LaneText.name(lane))
-                                .font(TypographyRole.title.font)
+                                .font(TypographyRole.heading.font)
                                 .foregroundStyle(DesignColor.text)
                             Text("\(board.count(in: lane))")
-                                .font(TypographyRole.caption.font)
+                                .font(TypographyRole.caption.font.monospacedDigit())
                                 .foregroundStyle(DesignColor.textSecondary)
                             Spacer()
                         }
@@ -387,7 +396,7 @@ private struct GroupedBoardList: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, Spacing.s)
                         } else {
-                            VStack(spacing: Spacing.m) {
+                            LazyVStack(spacing: Spacing.m) {
                                 ForEach(cards) { card in
                                     BoardCardRow(
                                         card: card,
@@ -426,7 +435,7 @@ private struct HorizontalBoardLanes: View {
     let onReview: (Card, Lane) -> Void
 
     var body: some View {
-        ScrollView(.horizontal) {
+        ScrollView([.horizontal, .vertical]) {
             HStack(alignment: .top, spacing: Spacing.l) {
                 ForEach(BoardModel.laneOrder, id: \.self) { lane in
                     VStack(alignment: .leading, spacing: Spacing.m) {
@@ -438,7 +447,7 @@ private struct HorizontalBoardLanes: View {
                             Text(LaneText.name(lane))
                                 .font(TypographyRole.heading.font)
                             Text("\(board.count(in: lane))")
-                                .font(TypographyRole.caption.font)
+                                .font(TypographyRole.caption.font.monospacedDigit())
                                 .foregroundStyle(DesignColor.textSecondary)
                             Spacer()
                         }
@@ -456,7 +465,7 @@ private struct HorizontalBoardLanes: View {
                                 .foregroundStyle(DesignColor.textTertiary)
                                 .padding(.vertical, Spacing.s)
                         } else {
-                            VStack(spacing: Spacing.m) {
+                            LazyVStack(spacing: Spacing.m) {
                                 ForEach(cards) { card in
                                     BoardCardRow(
                                         card: card,
@@ -494,6 +503,11 @@ struct BoardCardRow: View {
     let onToggle: () -> Void
     let onReview: (Lane) -> Void
     @State private var hovered = false
+    @FocusState private var actionsFocused: Bool
+
+    private var actionsVisible: Bool {
+        hovered || selected || actionsFocused
+    }
 
     var body: some View {
         DesignCard(isSelected: selected, isHovered: hovered) {
@@ -523,9 +537,8 @@ struct BoardCardRow: View {
             actions
                 .padding(.trailing, Spacing.s)
                 .padding(.top, Spacing.s)
-                .opacity(hovered || selected ? 1 : 0)
-                .allowsHitTesting(hovered || selected)
-                .animation(Motion.standard, value: hovered || selected)
+                .opacity(actionsVisible ? 1 : 0.6)
+                .animation(Motion.standard, value: actionsVisible)
         }
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
@@ -573,7 +586,7 @@ struct BoardCardRow: View {
                     if let category = card.category, !category.isEmpty {
                         Text(category)
                             .font(TypographyRole.caption.font)
-                            .foregroundStyle(card.lane.boardColor)
+                            .foregroundStyle(DesignColor.text)
                             .padding(.horizontal, Spacing.s)
                             .padding(.vertical, Spacing.xs / 2)
                             .background(Capsule().fill(card.lane.boardColor.opacity(0.15)))
@@ -593,7 +606,7 @@ struct BoardCardRow: View {
                 if card.uncertain {
                     Text("模型拿不准，请人工确认")
                         .font(TypographyRole.caption.font.weight(.medium))
-                        .foregroundStyle(NoticeLevel.warning.color)
+                        .foregroundStyle(DesignColor.text)
                         .padding(.horizontal, Spacing.s)
                         .padding(.vertical, Spacing.xs / 2)
                         .background(Capsule().fill(NoticeLevel.warning.color.opacity(0.15)))
@@ -614,6 +627,7 @@ struct BoardCardRow: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
+        .focused($actionsFocused)
         .help("把这条改判到别的泳道")
         .accessibilityLabel("改判消息 \(card.seq)")
     }
