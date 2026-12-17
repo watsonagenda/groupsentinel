@@ -52,6 +52,26 @@ final class EngineProcessTests: XCTestCase {
         XCTAssertTrue(waitUntil(3) { !process.isRunning }, "退出后进程不应仍在运行")
     }
 
+    func testPassesWorkingDirectoryToEngineEnvironment() throws {
+        let script = try makeFakeEngine("""
+        echo '{"pid":0,"panel_url":"http://127.0.0.1:1/","token_path":"/tmp/t","config_path":"$QUNSHAO_DIR/config.yaml","version":"0.0.0","api":1}'
+        trap 'exit 0' TERM
+        while :; do sleep 0.05; done
+        """)
+        let process = EngineProcess(binaryURL: script, workingDirectory: tempDir)
+        let expectation = expectation(description: "handshake")
+        var configPath = ""
+        try process.start(onHandshake: { handshake in
+            configPath = handshake.configPath
+            expectation.fulfill()
+        }, onExit: { _ in })
+        wait(for: [expectation], timeout: 5)
+        _ = process.stop(gracePeriod: 5)
+
+        XCTAssertTrue(configPath.hasPrefix(tempDir.resolvingSymlinksInPath().path),
+                      "配置目录必须与壳选择的 cwd 一致，实际 \(configPath)")
+    }
+
     func testStopKillsStubbornProcessAfterGrace() throws {
         // 忽略 SIGTERM 的进程：宽限期后必须被 SIGKILL 收掉。
         // 用 python 装信号处理器，跨环境稳定忽略 TERM（不依赖 shell 的 trap 语义）。
