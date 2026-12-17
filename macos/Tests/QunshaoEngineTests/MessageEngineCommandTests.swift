@@ -42,6 +42,31 @@ final class MessageEngineCommandTests: XCTestCase {
         return FileIdentity(device: info.st_dev, fileNumber: info.st_ino)
     }
 
+    private final class OutputBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored = ""
+        var value: String {
+            get { lock.lock(); defer { lock.unlock() }; return stored }
+            set { lock.lock(); stored = newValue; lock.unlock() }
+        }
+    }
+
+    private func withTimeout(seconds: TimeInterval, _ body: @escaping @Sendable () async throws -> Void) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { try await body() }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                throw TimeoutError()
+            }
+            try await group.next()
+            group.cancelAll()
+        }
+    }
+
+    private struct TimeoutError: LocalizedError {
+        var errorDescription: String? { "命令在测试超时内没有退出" }
+    }
+
     func testActionTypeOnlyAllowsStatusAndInstall() {
         let actions: [MessageEngineCommand.Action] = [.status, .install]
 
@@ -91,6 +116,19 @@ final class MessageEngineCommandTests: XCTestCase {
 
         XCTAssertFalse(status.installed)
         XCTAssertFalse(status.restorable)
+    }
+
+    func testSilentStatusCommandDoesNotBlock() async throws {
+        let script = try makeFakeEngine(#"exit 0"#)
+        let command = try XCTUnwrap(
+            MessageEngineCommand(binaryURL: script, workingDirectory: tempDir)
+        )
+
+        let box = OutputBox()
+        try await withTimeout(seconds: 5) {
+            box.value = try await command.run(.status)
+        }
+        XCTAssertEqual(box.value, "")
     }
 
     func testInstallPassesFixedConfigArgumentAndSurfacesErrorText() async throws {

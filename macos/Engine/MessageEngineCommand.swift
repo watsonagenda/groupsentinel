@@ -37,17 +37,18 @@ public struct MessageEngineCommand: Sendable {
         try process.run()
 
         do {
-            let stdout = String(
-                data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(),
-                encoding: .utf8
-            )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let stderr = String(
-                data: stderrPipe.fileHandleForReading.readDataToEndOfFile(),
-                encoding: .utf8
-            )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            process.waitUntilExit()
+            async let stdoutData = readToEnd(stdoutPipe.fileHandleForReading)
+            async let stderrData = readToEnd(stderrPipe.fileHandleForReading)
 
-            guard process.terminationStatus == 0 else {
+            while process.isRunning {
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            let stdout = String(data: await stdoutData, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let stderr = String(data: await stderrData, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+            guard status == 0 else {
                 throw MessageEngineCommandError.failed(stderr.isEmpty ? stdout : stderr)
             }
             return stdout
@@ -56,6 +57,21 @@ public struct MessageEngineCommand: Sendable {
                 process.terminate()
             }
             throw error
+        }
+    }
+
+    private func readToEnd(_ handle: FileHandle) async -> Data {
+        await withCheckedContinuation { continuation in
+            let box = ReadBuffer()
+            handle.readabilityHandler = { fileHandle in
+                let chunk = fileHandle.availableData
+                if chunk.isEmpty {
+                    fileHandle.readabilityHandler = nil
+                    continuation.resume(returning: box.value)
+                } else {
+                    box.append(chunk)
+                }
+            }
         }
     }
 
@@ -77,5 +93,22 @@ public enum MessageEngineCommandError: LocalizedError {
         case .failed(let message):
             return message.isEmpty ? "消息引擎命令执行失败" : message
         }
+    }
+}
+
+private final class ReadBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+
+    var value: Data {
+        lock.lock()
+        defer { lock.unlock() }
+        return data
+    }
+
+    func append(_ chunk: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        data.append(chunk)
     }
 }
