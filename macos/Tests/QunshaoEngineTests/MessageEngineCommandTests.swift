@@ -171,10 +171,8 @@ final class MessageEngineCommandTests: XCTestCase {
             String(contentsOf: pidFile, encoding: .utf8)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         )!
-        XCTAssertTrue(
-            try await waitUntil(seconds: 3) { !self.isProcessAlive(pid) },
-            "SIGKILL 后不得留下进程"
-        )
+        let terminated = try await waitUntil(seconds: 3) { !isProcessAlive(pid) }
+        XCTAssertTrue(terminated, "SIGKILL 后不得留下进程")
     }
 
     func testInstallPassesFixedConfigArgumentAndSurfacesErrorText() async throws {
