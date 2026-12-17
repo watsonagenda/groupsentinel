@@ -54,7 +54,7 @@ final class EngineProcessTests: XCTestCase {
 
     func testPassesWorkingDirectoryToEngineEnvironment() throws {
         let script = try makeFakeEngine("""
-        echo '{"pid":0,"panel_url":"http://127.0.0.1:1/","token_path":"/tmp/t","config_path":"$QUNSHAO_DIR/config.yaml","version":"0.0.0","api":1}'
+        echo '{"pid":0,"panel_url":"http://127.0.0.1:1/","token_path":"/tmp/t","config_path":"'"$(pwd -P)"'/config.yaml","version":"0.0.0","api":1}'
         trap 'exit 0' TERM
         while :; do sleep 0.05; done
         """)
