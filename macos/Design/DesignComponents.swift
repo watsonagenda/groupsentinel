@@ -124,6 +124,7 @@ public struct UnavailableState: View {
                 Button(actionTitle, action: action)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

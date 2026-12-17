@@ -114,13 +114,14 @@ struct ContentView: View {
     /// 引擎退出 / 启动失败的醒目提示。
     /// 光写「退出码 N」对用户没用，要说清发生了什么、后果、下一步。
     private func exitNotice(for info: EngineExitInfo) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
+        let canOpenLog = info.actions.contains(.openLog) && engineLogExists
+        return VStack(alignment: .leading, spacing: Spacing.s) {
             StatusNotice(
                 level: .danger,
                 title: info.title,
                 message: info.detail,
-                actionTitle: info.actions.contains(.openLog) ? "查看引擎日志" : nil,
-                action: info.actions.contains(.openLog) ? { openEngineLog() } : nil
+                actionTitle: canOpenLog ? "查看引擎日志" : nil,
+                action: canOpenLog ? { openEngineLog() } : nil
             )
             if info.actions.contains(.restart) {
                 Button("重启引擎") { model.restart() }

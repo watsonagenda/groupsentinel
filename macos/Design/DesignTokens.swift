@@ -15,6 +15,12 @@ public enum Radius {
     public static let overlay: CGFloat = 14
 }
 
+public enum LayoutMetrics {
+    public static let sidebarMinWidth: CGFloat = 200
+    public static let sidebarIdealWidth: CGFloat = 230
+    public static let detailMinWidth: CGFloat = 620
+}
+
 public enum TypographyRole: String, CaseIterable, Sendable {
     case title, heading, body, caption, mono, display
 

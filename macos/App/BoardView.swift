@@ -542,13 +542,6 @@ struct BoardCardRow: View {
                 .frame(width: laneAccentWidth)
                 .padding(.vertical, Spacing.s)
         }
-        .overlay(alignment: .trailing) {
-            actions
-                .padding(.trailing, Spacing.s)
-                .padding(.top, Spacing.s)
-                .opacity(actionsVisible ? 1 : 0.6)
-                .animation(Motion.standard, value: actionsVisible)
-        }
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
         .onTapGesture(perform: onToggle)
@@ -580,7 +573,10 @@ struct BoardCardRow: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
 
-            Spacer(minLength: 0)
+            Spacer(minLength: Spacing.s)
+            actions
+                .opacity(actionsVisible ? 1 : 0)
+                .animation(Motion.standard, value: actionsVisible)
         }
     }
 
@@ -595,7 +591,7 @@ struct BoardCardRow: View {
                     if let category = card.category, !category.isEmpty {
                         Text(category)
                             .font(TypographyRole.caption.font)
-                            .foregroundStyle(DesignColor.text)
+                            .foregroundStyle(card.lane.boardColor)
                             .padding(.horizontal, Spacing.s)
                             .padding(.vertical, Spacing.xs / 2)
                             .background(Capsule().fill(card.lane.boardColor.opacity(0.15)))
@@ -615,7 +611,7 @@ struct BoardCardRow: View {
                 if card.uncertain {
                     Text("模型拿不准，请人工确认")
                         .font(TypographyRole.caption.font.weight(.medium))
-                        .foregroundStyle(DesignColor.text)
+                        .foregroundStyle(NoticeLevel.warning.color)
                         .padding(.horizontal, Spacing.s)
                         .padding(.vertical, Spacing.xs / 2)
                         .background(Capsule().fill(NoticeLevel.warning.color.opacity(0.15)))

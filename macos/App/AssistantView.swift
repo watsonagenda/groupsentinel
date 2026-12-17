@@ -16,10 +16,17 @@ struct AssistantView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let message = errorText {
-                RefreshErrorBanner(message: message) {
-                    self.errorText = nil
-                    Task { await submit() }
-                }
+                let canRetry = !busy
+                    && !explanation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                StatusNotice(
+                    level: .danger,
+                    title: "整理失败",
+                    message: message,
+                    actionTitle: canRetry ? "重试" : nil,
+                    action: canRetry ? { Task { await submit() } } : nil
+                )
+                .padding(.horizontal, Spacing.l)
+                .padding(.vertical, Spacing.m)
                 Divider()
             }
             ScrollView {
@@ -149,9 +156,9 @@ struct AssistantView: View {
     private func submit() async {
         busy = true
         defer { busy = false }
+        errorText = nil
         do {
             result = try await model.assistantDraft(explanation: explanation)
-            errorText = nil
             hasResult = true
         } catch {
             errorText = error.localizedDescription

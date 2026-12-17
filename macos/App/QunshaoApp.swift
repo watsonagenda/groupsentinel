@@ -44,6 +44,10 @@ struct QunshaoApp: App {
                 .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
                 .glassSidebar()
+                .navigationSplitViewColumnWidth(
+                    min: LayoutMetrics.sidebarMinWidth,
+                    ideal: LayoutMetrics.sidebarIdealWidth
+                )
             } detail: {
                 VStack(spacing: 0) {
                     // 横幅放在详情列内，不能覆盖侧边栏或页面工具条。
@@ -66,8 +70,8 @@ struct QunshaoApp: App {
                     sidebarContent
                 }
                 .background(DesignColor.window)
-        .toolbarBackground(.visible, for: .windowToolbar)
-                .frame(minWidth: 620)
+                .toolbarBackground(.visible, for: .windowToolbar)
+                .frame(minWidth: LayoutMetrics.detailMinWidth)
             }
             .navigationSplitViewStyle(.balanced)
             .sheet(isPresented: $wizardVisible) {

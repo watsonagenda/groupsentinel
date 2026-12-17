@@ -27,6 +27,12 @@ final class DesignTokensTests: XCTestCase {
         XCTAssertEqual(overlay, 14)
     }
 
+    func testLayoutMetrics() {
+        XCTAssertEqual(LayoutMetrics.sidebarMinWidth, 200)
+        XCTAssertEqual(LayoutMetrics.sidebarIdealWidth, 230)
+        XCTAssertEqual(LayoutMetrics.detailMinWidth, 620)
+    }
+
     func testTypographyMapsToSemanticStyles() {
         XCTAssertEqual(TypographyRole.title.textStyle, .title2)
         XCTAssertEqual(TypographyRole.title.weight, .semibold)
