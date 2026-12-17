@@ -33,7 +33,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: Spacing.s) {
                     row("引擎版本", model.engineVersion.isEmpty ? handshake.version : model.engineVersion)
                     row("协议端", model.connected ? "在线" : "离线")
-                    row("待定", "\(model.pending) 条")
+                    row("待定", pendingText)
                     configDirectoryRow((handshake.configPath as NSString).deletingLastPathComponent)
                 }
             }
@@ -90,6 +90,13 @@ struct ContentView: View {
         case .exited: return "引擎已退出"
         case .failed: return "引擎已退出"
         }
+    }
+
+    private var pendingText: String {
+        if let pending = model.pending {
+            return "\(pending) 条"
+        }
+        return model.lastError == nil ? "读取中" : "未知"
     }
 
     private func row(_ title: String, _ value: String) -> some View {

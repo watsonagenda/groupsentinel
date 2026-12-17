@@ -484,6 +484,7 @@ private struct HorizontalBoardLanes: View {
             }
             .padding(Spacing.l)
         }
+        .defaultScrollAnchor(.topLeading)
     }
 
     private func toggle(_ card: Card) -> () -> Void {
