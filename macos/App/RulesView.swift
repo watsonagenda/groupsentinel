@@ -311,71 +311,65 @@ private struct RuleRow: View {
     let onToggle: () -> Void
     let onDelete: () -> Void
     let onReplay: () -> Void
-    @State private var hovered = false
 
     var body: some View {
-        DesignCard(isHovered: hovered) {
-            VStack(alignment: .leading, spacing: Spacing.s) {
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            HStack(spacing: Spacing.s) {
+                Text(RuleKindText.name(rule.kind))
+                    .font(TypographyRole.caption.font)
+                    .padding(.horizontal, Spacing.s)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(NoticeLevel.info.color.opacity(0.10)))
+                Text(rule.title.isEmpty ? rule.pattern : rule.title)
+                    .font(TypographyRole.body.font.weight(.medium))
+                    .foregroundStyle(rule.disabled ? DesignColor.textSecondary : DesignColor.text)
+                if rule.disabled {
+                    Text("停用中")
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.textSecondary)
+                }
+                if !rule.source.isEmpty {
+                    Text(RuleSourceText.name(rule.source))
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.textSecondary)
+                }
+                if rule.invalid {
+                    Text("正则无效")
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(NoticeLevel.danger.color)
+                }
+                Spacer()
                 HStack(spacing: Spacing.s) {
-                    Text(RuleKindText.name(rule.kind))
-                        .font(TypographyRole.caption.font)
-                        .padding(.horizontal, Spacing.s)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(NoticeLevel.info.color.opacity(0.10)))
-                    Text(rule.title.isEmpty ? rule.pattern : rule.title)
-                        .font(TypographyRole.body.font.weight(.medium))
-                        .foregroundStyle(rule.disabled ? DesignColor.textSecondary : DesignColor.text)
-                    if rule.disabled {
-                        Text("停用中")
-                            .font(TypographyRole.caption.font)
-                            .foregroundStyle(DesignColor.textSecondary)
+                    Button(rule.disabled ? "启用" : "停用") { onToggle() }
+                    if !rule.disabled && (rule.kind == "drop" || rule.kind == "keep") {
+                        Button("回放") { onReplay() }
                     }
-                    if !rule.source.isEmpty {
-                        Text(RuleSourceText.name(rule.source))
-                            .font(TypographyRole.caption.font)
-                            .foregroundStyle(DesignColor.textSecondary)
-                    }
-                    if rule.invalid {
-                        Text("正则无效")
-                            .font(TypographyRole.caption.font)
-                            .foregroundStyle(NoticeLevel.danger.color)
-                    }
-                    Spacer()
-                    HStack(spacing: Spacing.s) {
-                        Button(rule.disabled ? "启用" : "停用") { onToggle() }
-                        if !rule.disabled && (rule.kind == "drop" || rule.kind == "keep") {
-                            Button("回放") { onReplay() }
-                        }
-                        Button("删除", role: .destructive) { onDelete() }
-                    }
-                    .opacity(hovered ? 1 : 0)
-                    .allowsHitTesting(hovered)
-                    .animation(Motion.standard, value: hovered)
+                    Button("删除", role: .destructive) { onDelete() }
                 }
-                if !rule.description.isEmpty {
-                    Text(rule.description)
-                        .font(TypographyRole.caption.font)
-                        .foregroundStyle(DesignColor.text)
-                }
-                if !rule.condition.isEmpty {
-                    Text("条件：\(rule.condition)")
-                        .font(TypographyRole.caption.font)
-                        .foregroundStyle(DesignColor.textSecondary)
-                }
-                if !rule.exception.isEmpty {
-                    Text("例外：\(rule.exception)")
-                        .font(TypographyRole.caption.font)
-                        .foregroundStyle(DesignColor.textSecondary)
-                }
-                if !rule.pattern.isEmpty {
-                    Text("正则：\(rule.pattern)")
-                        .font(TypographyRole.caption.font.monospaced())
-                        .foregroundStyle(DesignColor.text)
-                        .textSelection(.enabled)
-                }
+                .fixedSize()
+            }
+            if !rule.description.isEmpty {
+                Text(rule.description)
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.text)
+            }
+            if !rule.condition.isEmpty {
+                Text("条件：\(rule.condition)")
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
+            }
+            if !rule.exception.isEmpty {
+                Text("例外：\(rule.exception)")
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
+            }
+            if !rule.pattern.isEmpty {
+                Text("正则：\(rule.pattern)")
+                    .font(TypographyRole.caption.font.monospaced())
+                    .foregroundStyle(DesignColor.text)
+                    .textSelection(.enabled)
             }
         }
-        .contentShape(Rectangle())
-        .onHover { hovered = $0 }
+        .padding(.vertical, Spacing.xs)
     }
 }

@@ -304,56 +304,55 @@ internal struct RuleDraftRow: View {
     let onToggle: () -> Void
 
     var body: some View {
-        DesignCard {
-            HStack(alignment: .top, spacing: Spacing.m) {
-                Toggle("", isOn: Binding(get: { isSelected }, set: { _ in onToggle() }))
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
-                    .disabled(selectionDisabled)
-                VStack(alignment: .leading, spacing: Spacing.xs) {
-                    HStack(spacing: Spacing.s) {
-                        Text(RuleKindText.name(rule.kind))
-                            .font(TypographyRole.caption.font)
-                            .padding(.horizontal, Spacing.s)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(NoticeLevel.info.color.opacity(0.10)))
-                        Text(rule.title.isEmpty ? rule.pattern : rule.title)
-                            .font(TypographyRole.body.font.weight(.medium))
-                            .foregroundStyle(DesignColor.text)
-                        if rule.pattern.isEmpty {
-                            Text("（未命名规则）")
-                                .font(TypographyRole.caption.font)
-                                .foregroundStyle(DesignColor.textSecondary)
-                        }
-                        if rule.invalid {
-                            Text("正则无效（采纳时会跳过）")
-                                .font(TypographyRole.caption.font)
-                                .foregroundStyle(NoticeLevel.danger.color)
-                        }
-                    }
-                    if !rule.description.isEmpty {
-                        Text(rule.description)
-                            .font(TypographyRole.caption.font)
-                            .foregroundStyle(DesignColor.text)
-                    }
-                    if !rule.condition.isEmpty {
-                        Text("条件：\(rule.condition)")
+        HStack(alignment: .top, spacing: Spacing.m) {
+            Toggle("", isOn: Binding(get: { isSelected }, set: { _ in onToggle() }))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .disabled(selectionDisabled)
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                HStack(spacing: Spacing.s) {
+                    Text(RuleKindText.name(rule.kind))
+                        .font(TypographyRole.caption.font)
+                        .padding(.horizontal, Spacing.s)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(NoticeLevel.info.color.opacity(0.10)))
+                    Text(rule.title.isEmpty ? rule.pattern : rule.title)
+                        .font(TypographyRole.body.font.weight(.medium))
+                        .foregroundStyle(DesignColor.text)
+                    if rule.pattern.isEmpty {
+                        Text("（未命名规则）")
                             .font(TypographyRole.caption.font)
                             .foregroundStyle(DesignColor.textSecondary)
                     }
-                    if !rule.exception.isEmpty {
-                        Text("例外：\(rule.exception)")
+                    if rule.invalid {
+                        Text("正则无效（采纳时会跳过）")
                             .font(TypographyRole.caption.font)
-                            .foregroundStyle(DesignColor.textSecondary)
+                            .foregroundStyle(NoticeLevel.danger.color)
                     }
-                    if !rule.pattern.isEmpty {
-                        Text("正则：\(rule.pattern)")
-                            .font(TypographyRole.caption.font.monospaced())
-                            .foregroundStyle(DesignColor.text)
-                            .textSelection(.enabled)
-                    }
+                }
+                if !rule.description.isEmpty {
+                    Text(rule.description)
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.text)
+                }
+                if !rule.condition.isEmpty {
+                    Text("条件：\(rule.condition)")
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.textSecondary)
+                }
+                if !rule.exception.isEmpty {
+                    Text("例外：\(rule.exception)")
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.textSecondary)
+                }
+                if !rule.pattern.isEmpty {
+                    Text("正则：\(rule.pattern)")
+                        .font(TypographyRole.caption.font.monospaced())
+                        .foregroundStyle(DesignColor.text)
+                        .textSelection(.enabled)
                 }
             }
         }
+        .padding(.vertical, Spacing.xs)
     }
 }

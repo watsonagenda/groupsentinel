@@ -21,6 +21,7 @@ struct SettingsView: View {
     @State private var errorText: String?
     @State private var saveSucceeded = UUID()
     @State private var confirmRequest: ConfirmRequest?
+    @State private var confirmClearProfile = false
 
     private struct ConfirmRequest: Identifiable {
         let id = UUID()
@@ -33,13 +34,11 @@ struct SettingsView: View {
     private enum WriteAction: Identifiable {
         case saveSink(String)
         case saveDryRun(Bool)
-        case clearProfile
 
         var id: String {
             switch self {
             case .saveSink: return "save-sink"
             case .saveDryRun(let v): return "save-dryrun-\(v)"
-            case .clearProfile: return "clear-profile"
             }
         }
     }
@@ -98,7 +97,7 @@ struct SettingsView: View {
                     .frame(minHeight: 96)
                 HStack {
                     Button("保存画像") { Task { await saveProfile() } }
-                    Button("清空生成画像", role: .destructive) { Task { await clearProfile() } }
+                    Button("清空生成画像", role: .destructive) { confirmClearProfile = true }
                 }
             } header: {
                 Text("个人画像")
@@ -164,6 +163,18 @@ struct SettingsView: View {
                 primaryButton: .cancel { confirmRequest = nil },
                 secondaryButton: .destructive(Text("确认")) { Task { await runConfirmed(req.action) } }
             )
+        }
+        .confirmationDialog(
+            "清空生成画像？",
+            isPresented: $confirmClearProfile,
+            titleVisibility: .visible
+        ) {
+            Button("清空生成画像", role: .destructive) {
+                Task { await clearProfile() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("清空后回退到 config.yaml 的基础兴趣描述，且无法撤销。")
         }
         .navigationTitle("设置")
     }
@@ -259,8 +270,6 @@ struct SettingsView: View {
                 _ = try await model.postConfig(buildRequest(confirmSink: true))
             case .saveDryRun:
                 _ = try await model.postConfig(buildRequest(confirmDryRun: true))
-            case .clearProfile:
-                savedProfile = try await model.deleteProfile()
             }
             notice = "已保存到 config.overrides.yaml，重启 qunshao 后生效。"
             errorText = nil

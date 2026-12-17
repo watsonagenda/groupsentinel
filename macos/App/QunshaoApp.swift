@@ -118,14 +118,16 @@ struct QunshaoApp: App {
             if item == .deferred {
                 HStack {
                     Label(item.title, systemImage: item.image)
-                    Spacer(minLength: Spacing.s)
-                    Text("\(model.pending)")
-                        .font(TypographyRole.caption.font.monospacedDigit())
-                        .foregroundStyle(NoticeLevel.warning.color)
-                        .padding(.horizontal, Spacing.s)
-                        .padding(.vertical, Spacing.xs / 2)
-                        .background(Capsule().fill(NoticeLevel.warning.color.opacity(0.15)))
-                        .accessibilityLabel("\(model.pending) 条待定")
+                    if let pending = model.pending, pending > 0 {
+                        Spacer(minLength: Spacing.s)
+                        Text("\(pending)")
+                            .font(TypographyRole.caption.font.monospacedDigit())
+                            .foregroundStyle(DesignColor.text)
+                            .padding(.horizontal, Spacing.s)
+                            .padding(.vertical, Spacing.xs / 2)
+                            .background(Capsule().fill(NoticeLevel.warning.color.opacity(0.15)))
+                            .accessibilityLabel("\(pending) 条待定")
+                    }
                 }
             } else {
                 Label(item.title, systemImage: item.image)
@@ -303,7 +305,7 @@ final class EngineViewModel: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var engineVersion: String = ""
     @Published private(set) var connected: Bool = false
-    @Published private(set) var pending: Int = 0
+    @Published private(set) var pending: Int?
     @Published private(set) var dryRun: Bool = true
     @Published private(set) var setupGuidance: SetupGuidance?
     private var latestStatus: StatusResponse?
@@ -383,6 +385,7 @@ final class EngineViewModel: ObservableObject {
             lastError = nil
         } catch {
             lastError = error.localizedDescription
+            pending = nil
             // 请求失败不是配置检查结果。未知状态不编造「未完成」，避免把已有
             // 配置误当成首次启动并自动打开可整体覆盖配置的向导；看板自身会
             // 用 lastError 显示阻塞错误。
@@ -446,17 +449,23 @@ final class EngineViewModel: ObservableObject {
     @discardableResult
     func postReview(seq: Int64, lane: Lane, category: String = "", note: String = "") async throws -> Int64 {
         guard let client else { throw EngineClientError.unauthorized }
-        return try await client.postReview(seq: seq, lane: lane, category: category, note: note)
+        let result = try await client.postReview(seq: seq, lane: lane, category: category, note: note)
+        await refreshStatus()
+        return result
     }
 
     func postReviews(seqs: [Int64], lane: Lane) async throws -> BulkAck {
         guard let client else { throw EngineClientError.unauthorized }
-        return try await client.postReviews(seqs: seqs, lane: lane)
+        let result = try await client.postReviews(seqs: seqs, lane: lane)
+        await refreshStatus()
+        return result
     }
 
     func postConfirmAuto(seqs: [Int64]) async throws -> BulkAck {
         guard let client else { throw EngineClientError.unauthorized }
-        return try await client.postConfirmAuto(seqs: seqs)
+        let result = try await client.postConfirmAuto(seqs: seqs)
+        await refreshStatus()
+        return result
     }
 
     @discardableResult

@@ -29,7 +29,8 @@ struct DigestView: View {
                             .font(TypographyRole.body.font)
                             .foregroundStyle(DesignColor.text)
                             .textSelection(.enabled)
-                            .frame(maxWidth: 720, alignment: .center)
+                            .frame(maxWidth: 720, alignment: .leading)
+                            .padding(.horizontal, Spacing.xxl)
                             .padding(.vertical, Spacing.xl)
                     }
                     .frame(maxWidth: .infinity)
