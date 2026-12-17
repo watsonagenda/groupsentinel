@@ -1,7 +1,7 @@
 import XCTest
 @testable import QunshaoEngine
 
-/// 「还原 QQ」必须直接调用受控引擎命令：不经过 shell，也不新增其他能力。
+/// 还原 QQ 必须直接调用受控引擎命令：不经过 shell，也不新增其他能力。
 final class RestoreQQTests: XCTestCase {
     private var tempDir: URL!
 
