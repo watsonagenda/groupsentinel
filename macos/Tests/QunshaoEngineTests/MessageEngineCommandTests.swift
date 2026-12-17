@@ -68,16 +68,7 @@ final class MessageEngineCommandTests: XCTestCase {
     }
 
     private func waitUntil(seconds: TimeInterval, _ condition: @escaping @Sendable () -> Bool) async throws -> Bool {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
-            if condition() { return true }
-            try await Task.sleep(nanoseconds: 50_000_000)
-        }
-        return condition()
-    }
-
-    private func isProcessAlive(_ pid: Int32) -> Bool {
-        kill(pid, 0) == 0 || errno == EPERM
+        try await waitUntilGlobal(seconds: seconds, condition)
     }
 
     func testActionTypeOnlyAllowsStatusAndInstall() {
@@ -238,4 +229,17 @@ final class MessageEngineCommandTests: XCTestCase {
 
         XCTAssertEqual(output, "direct-ok")
     }
+}
+
+private func waitUntilGlobal(seconds: TimeInterval, _ condition: @escaping @Sendable () -> Bool) async throws -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        if condition() { return true }
+        try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    return condition()
+}
+
+private func isProcessAlive(_ pid: Int32) -> Bool {
+    kill(pid, 0) == 0 || errno == EPERM
 }
