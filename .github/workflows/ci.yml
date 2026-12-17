@@ -103,6 +103,8 @@ jobs:
           test -s protocol-resource/qunshao-msgengine/napcat.mjs
           test -s protocol-resource/qunshao-msgengine/loadNapCat.js
           test -s protocol-resource/qunshao-msgengine/package.json
+          printf '{"schema":1,"version":"4.18.42-qs.0","entry_file":"napcat.mjs"}\n' > protocol-resource/qunshao-msgengine/manifest.json
+          test -s protocol-resource/qunshao-msgengine/manifest.json
       - name: package-app
         env:
           VERSION: "0.7.0"
@@ -113,6 +115,7 @@ jobs:
           test -s "macos/dist/群哨（预览）.app/Contents/Resources/AppIcon.icns" || { echo "AppIcon.icns 缺失或为空" >&2; exit 1; }
           test "$(plutil -extract CFBundleIconFile raw -o - "macos/dist/群哨（预览）.app/Contents/Info.plist")" = "AppIcon" || { echo "CFBundleIconFile 不是 AppIcon" >&2; exit 1; }
           test "$(plutil -extract LSMinimumSystemVersion raw -o - "macos/dist/群哨（预览）.app/Contents/Info.plist")" = "15.0" || { echo "LSMinimumSystemVersion 不是 15.0" >&2; exit 1; }
+          test -s "macos/dist/群哨（预览）.app/Contents/Resources/qunshao-msgengine/manifest.json" || { echo "消息引擎 manifest 缺失或为空" >&2; exit 1; }
           unzip -Z1 macos/dist/qunshao-macos-preview-arm64.zip | LC_ALL=C grep -q "AppIcon.icns" || { echo "zip 里缺少 AppIcon.icns" >&2; unzip -Z1 macos/dist/qunshao-macos-preview-arm64.zip | tail -20 >&2; exit 1; }
           ls -la macos/dist
       - name: zero-residue-smoke

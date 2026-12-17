@@ -38,7 +38,8 @@ ENGINE_BIN="${QUNSHAO_ENGINE_BIN:-$ROOT/.build/qunshao-engine}"
 }
 
 MSGENGINE_RESOURCE="${QUNSHAO_MSGENGINE_RESOURCE:-$REPO_ROOT/protocol-resource/qunshao-msgengine}"
-if [ ! -f "$MSGENGINE_RESOURCE/napcat.mjs" ] || [ ! -f "$MSGENGINE_RESOURCE/package.json" ]; then
+if [ ! -f "$MSGENGINE_RESOURCE/napcat.mjs" ] || [ ! -f "$MSGENGINE_RESOURCE/package.json" ] ||
+   [ ! -f "$MSGENGINE_RESOURCE/manifest.json" ]; then
 	echo "找不到消息引擎资源目录：$MSGENGINE_RESOURCE" >&2
 	exit 1
 fi
