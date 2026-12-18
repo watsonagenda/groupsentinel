@@ -104,3 +104,44 @@ public struct BoardModel: Sendable {
         BoardModel(cards: response.cards)
     }
 }
+
+/// 看板顶部的五类筛选。`all` 用于保留完整泳道视图，其余四项与原独立页面一一对应。
+public enum BoardFilter: String, CaseIterable, Identifiable, Sendable {
+    case all
+    case forward
+    case digest
+    case deferred
+    case ignore
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .all: return "全部"
+        case .forward: return "立刻转发"
+        case .digest: return "进日报"
+        case .deferred: return "待定"
+        case .ignore: return "忽略"
+        }
+    }
+
+    public var includedLanes: [Lane] {
+        switch self {
+        case .all: return BoardModel.laneOrder
+        case .forward: return [.forward]
+        case .digest: return [.digest]
+        case .deferred: return [.deferred]
+        case .ignore: return [.ignore]
+        }
+    }
+
+    public func includes(_ lane: Lane) -> Bool {
+        includedLanes.contains(lane)
+    }
+}
+
+extension BoardModel {
+    public func filtered(by filter: BoardFilter) -> BoardModel {
+        BoardModel(cards: cards.filter { filter.includes($0.lane) })
+    }
+}

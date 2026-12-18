@@ -80,7 +80,7 @@ func TestConfigPostPersistsWriteOnlySecretsAndModel(t *testing.T) {
 	resp := decodeResponseMap(t, rec)
 	cfgView, _ := resp["config"].(map[string]any)
 	if cfgView["source_has_access_token"] != true {
-		t.Fatalf("config 响应应显示协议端令牌已配置：%#v", cfgView)
+		t.Fatalf("config 响应应显示消息引擎令牌已配置：%#v", cfgView)
 	}
 	llm, _ := cfgView["llm"].(map[string]any)
 	if llm["provider"] != "openai_compatible" || llm["model"] != "magpie-local" || llm["has_key"] != true {
@@ -92,7 +92,7 @@ func TestConfigPostPersistsWriteOnlySecretsAndModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	if merged.Source.AccessToken != sourceToken {
-		t.Fatalf("协议端令牌未写入合并配置：%q", merged.Source.AccessToken)
+		t.Fatalf("消息引擎令牌未写入合并配置：%q", merged.Source.AccessToken)
 	}
 	if merged.LLM.Provider != "openai_compatible" || merged.LLM.APIKey != apiKey ||
 		merged.LLM.BaseURL != "http://127.0.0.1:3425/v1" || merged.LLM.Model != "magpie-local" {
@@ -226,7 +226,7 @@ func TestConfigViewExposesSecretPresenceButNotValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got["source_has_access_token"] != true {
-		t.Fatalf("应只暴露协议端令牌是否已配置：%s", text)
+		t.Fatalf("应只暴露消息引擎令牌是否已配置：%s", text)
 	}
 	llm, _ := got["llm"].(map[string]any)
 	if llm["has_key"] != true {

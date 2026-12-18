@@ -70,7 +70,7 @@ async function pollStatus() {
     const st = await api.get('/api/v1/status');
     clear(statusline);
     statusline.appendChild(h('span', { class: `dot ${st.source_connected ? 'ok' : 'off'}` }));
-    statusline.appendChild(h('span', {}, st.source_connected ? '协议端在线' : '协议端离线'));
+    statusline.appendChild(h('span', {}, st.source_connected ? '消息引擎在线' : '消息引擎离线'));
     if (st.dry_run) statusline.appendChild(h('span', { class: 'chip warn' }, '演练中'));
     if (st.pending > 0) statusline.appendChild(h('span', { class: 'chip info' }, `待定 ${st.pending}`));
   } catch {

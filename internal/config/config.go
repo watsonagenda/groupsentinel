@@ -287,6 +287,7 @@ type Overrides struct {
 	Train  *TrainOverride  `yaml:"train,omitempty"`
 	WebUI  *WebUIOverride  `yaml:"webui,omitempty"`
 	Digest *DigestOverride `yaml:"digest,omitempty"`
+	App    *AppOverride    `yaml:"app,omitempty"`
 }
 
 type RulesOverride struct {
@@ -338,6 +339,19 @@ type WebUIOverride struct {
 type DigestOverride struct {
 	Time  *string `yaml:"time,omitempty"`
 	Hours *int    `yaml:"hours,omitempty"`
+}
+
+type AppOverride struct {
+	OpenBrowser *bool             `yaml:"open_browser,omitempty"`
+	Companions  *[]AppCompanion   `yaml:"companions,omitempty"`
+	Restart     *RestartOverride  `yaml:"restart,omitempty"`
+}
+
+type RestartOverride struct {
+	MaxRestarts       *int `yaml:"max_restarts,omitempty"`
+	WindowMinutes     *int `yaml:"window_minutes,omitempty"`
+	MinBackoffSeconds *int `yaml:"min_backoff_seconds,omitempty"`
+	MaxBackoffSeconds *int `yaml:"max_backoff_seconds,omitempty"`
 }
 
 func (o *Overrides) applyTo(c *Config) {
@@ -444,6 +458,28 @@ func (o *Overrides) applyTo(c *Config) {
 		}
 		if d.Hours != nil {
 			c.Digest.Hours = *d.Hours
+		}
+	}
+	if a := o.App; a != nil {
+		if a.OpenBrowser != nil {
+			c.App.OpenBrowser = a.OpenBrowser
+		}
+		if a.Companions != nil {
+			c.App.Companions = append([]AppCompanion(nil), (*a.Companions)...)
+		}
+		if r := a.Restart; r != nil {
+			if r.MaxRestarts != nil {
+				c.App.Restart.MaxRestarts = *r.MaxRestarts
+			}
+			if r.WindowMinutes != nil {
+				c.App.Restart.WindowMinutes = *r.WindowMinutes
+			}
+			if r.MinBackoffSeconds != nil {
+				c.App.Restart.MinBackoffSeconds = *r.MinBackoffSeconds
+			}
+			if r.MaxBackoffSeconds != nil {
+				c.App.Restart.MaxBackoffSeconds = *r.MaxBackoffSeconds
+			}
 		}
 	}
 }

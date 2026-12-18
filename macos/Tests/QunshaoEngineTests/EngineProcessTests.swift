@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 @testable import QunshaoEngine
 
 /// 用假引擎脚本测进程管理：不依赖真引擎、不依赖 SwiftUI。
@@ -33,6 +34,19 @@ final class EngineProcessTests: XCTestCase {
         return condition()
     }
 
+    private struct FileIdentity: Equatable {
+        let device: Int32
+        let fileNumber: UInt64
+    }
+
+    private func fileIdentity(at path: String) throws -> FileIdentity {
+        var info = stat()
+        guard stat(path, &info) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        return FileIdentity(device: info.st_dev, fileNumber: info.st_ino)
+    }
+
     func testHandshakeThenGracefulSIGTERMExit() throws {
         var sawTerm = false
         // 假引擎：打印握手行后等待 SIGTERM，收到后立刻退出。
@@ -50,6 +64,31 @@ final class EngineProcessTests: XCTestCase {
         sawTerm = ok
         XCTAssertTrue(sawTerm, "SIGTERM 后应在宽限期内退出")
         XCTAssertTrue(waitUntil(3) { !process.isRunning }, "退出后进程不应仍在运行")
+    }
+
+    func testPassesWorkingDirectoryToEngineEnvironment() throws {
+        let script = try makeFakeEngine("""
+        echo '{"pid":0,"panel_url":"http://127.0.0.1:1/","token_path":"/tmp/t","config_path":"'"$(pwd -P)"'/config.yaml","version":"0.0.0","api":1}'
+        trap 'exit 0' TERM
+        while :; do sleep 0.05; done
+        """)
+        let process = EngineProcess(binaryURL: script, workingDirectory: tempDir)
+        let expectation = expectation(description: "handshake")
+        let configPath = ConfigPathBox()
+        try process.start(onHandshake: { handshake in
+            configPath.value = handshake.configPath
+            expectation.fulfill()
+        }, onExit: { _ in })
+        wait(for: [expectation], timeout: 5)
+        _ = process.stop(gracePeriod: 5)
+
+        let configDirectory = URL(fileURLWithPath: configPath.value)
+            .deletingLastPathComponent()
+        XCTAssertEqual(
+            try fileIdentity(at: configDirectory.path),
+            try fileIdentity(at: tempDir.path),
+            "配置目录必须与壳选择的 cwd 一致，实际 \(configPath.value)"
+        )
     }
 
     func testStopKillsStubbornProcessAfterGrace() throws {
@@ -128,6 +167,15 @@ final class ExitCodeBox: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: Int32 = 0
     var value: Int32 {
+        get { lock.lock(); defer { lock.unlock() }; return stored }
+        set { lock.lock(); stored = newValue; lock.unlock() }
+    }
+}
+
+final class ConfigPathBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored = ""
+    var value: String {
         get { lock.lock(); defer { lock.unlock() }; return stored }
         set { lock.lock(); stored = newValue; lock.unlock() }
     }

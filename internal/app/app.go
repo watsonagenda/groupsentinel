@@ -71,8 +71,11 @@ func emitHandshake(u string, tokenPath string, cfgPath string) error {
 
 // parentPidAlive 报告 pid 是否是一个活着的进程。pid<=0 一律视为不成立。
 func parentPidAlive(pid int) bool {
-	return supervisor.ProcessAlive(pid)
+	return parentAliveFn(pid)
 }
+
+// parentAliveFn 可在测试中替换，隔离平台进程语义。
+var parentAliveFn = supervisor.ProcessAlive
 
 // parentPidFromEnv 读取宿主壳传入的父进程 pid（Swift 用 Process 拉起引擎时设置）。
 // 未设置或非法都返回 0，表示「不处于被托管模式」。
@@ -90,7 +93,7 @@ func parentPidFromEnv() int {
 
 // watchParent 周期性检查父进程是否还活着；父进程消失（例如壳被强杀、
 // pid 被系统复用为 1）时返回，让调用方走完整收尾。parentPid<=0 时立即返回。
-func watchParent(ctx context.Context, parentPid int, interval time.Duration, logf func(string, ...any)) {
+func watchParent(ctx context.Context, parentPid int, interval time.Duration, logf func(string, ...any), stop context.CancelFunc) {
 	if parentPid <= 0 || interval <= 0 {
 		return
 	}
@@ -106,6 +109,7 @@ func watchParent(ctx context.Context, parentPid int, interval time.Duration, log
 					continue
 				}
 				logf("父进程（%d）已退出，引擎随之收尾退出（防止残留孤儿进程）", parentPid)
+				stop()
 				return
 			}
 		}
@@ -417,7 +421,7 @@ func runCtx(base context.Context, cfgPath string, opt runOpts) error {
 	// （CleanupStale 只在下一次启动兜底，保不住本次的「零残留」。）
 	if opt.managed {
 		if ppid := parentPidFromEnv(); ppid > 0 {
-			watchParent(ctx, ppid, ParentWatchInterval, log.Printf)
+			watchParent(ctx, ppid, ParentWatchInterval, log.Printf, stop)
 		}
 	}
 

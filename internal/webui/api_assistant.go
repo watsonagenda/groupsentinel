@@ -111,6 +111,6 @@ func (s *Server) handleAssistantDraft(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"reply":      out.Reply,
 		"proposals":  saved,
-		"disclaimer": "助理只帮你整理筛选规则，不会发送任何消息。提案已保存为停用草稿，请到「机制」页逐条确认后启用。",
+		"disclaimer": "助理只帮你整理筛选规则，不会发送任何消息。提案已保存为停用草稿，请在规则列表中逐条确认后启用。",
 	})
 }

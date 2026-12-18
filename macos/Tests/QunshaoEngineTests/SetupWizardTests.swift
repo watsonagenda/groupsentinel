@@ -89,15 +89,15 @@ final class SetupWizardTests: XCTestCase {
         XCTAssertFalse(draft.canAdvance(from: .llm))
         XCTAssertEqual(draft.validationMessage(for: .llm), "Base URL 必须是 HTTP(S) 地址，且不能带账号、查询或片段")
         XCTAssertFalse(draft.canAdvance(from: .sourceAccessToken))
-        XCTAssertEqual(draft.validationMessage(for: .sourceAccessToken), "协议端令牌需为 8–256 个非空白字符")
+        XCTAssertEqual(draft.validationMessage(for: .sourceAccessToken), "消息引擎令牌需为 8–256 个非空白字符")
 
         draft.sourceAccessToken = "REPLACE_WITH_ACCESS_TOKEN"
         XCTAssertFalse(draft.canAdvance(from: .sourceAccessToken))
-        XCTAssertEqual(draft.validationMessage(for: .sourceAccessToken), "请替换模板里的协议端访问令牌")
+        XCTAssertEqual(draft.validationMessage(for: .sourceAccessToken), "请替换模板里的消息引擎访问令牌")
 
         draft.sourceAccessToken = "Replace_With_Access_Token"
         XCTAssertFalse(draft.canAdvance(from: .sourceAccessToken))
-        XCTAssertEqual(draft.validationMessage(for: .sourceAccessToken), "请替换模板里的协议端访问令牌")
+        XCTAssertEqual(draft.validationMessage(for: .sourceAccessToken), "请替换模板里的消息引擎访问令牌")
     }
 
     func testModelRequiresKeyAndModelName() {
