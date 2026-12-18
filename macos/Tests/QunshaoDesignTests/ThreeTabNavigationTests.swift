@@ -5,7 +5,7 @@ final class ThreeTabNavigationTests: XCTestCase {
         let source = try Self.appSource("QunshaoApp.swift")
         let start = try XCTUnwrap(source.range(of: "enum AppSidebar"))
         let end = try XCTUnwrap(
-            source.range(of: "extension Notification.Name", range: start.upperBound..<source.endIndex)
+            source.range(of: "/// 未填齐必填配置时常驻", range: start.upperBound..<source.endIndex)
         )
         let sidebar = String(source[start.lowerBound..<end.lowerBound])
 
@@ -44,6 +44,9 @@ final class ThreeTabNavigationTests: XCTestCase {
         XCTAssertTrue(source.contains("规则助理"))
         XCTAssertTrue(source.contains("LearningSheet(model: model)"))
         XCTAssertTrue(source.contains("RuleCreateSheet(model: model)"))
+        XCTAssertTrue(source.contains("AssistantProposalRow"))
+        XCTAssertFalse(source.contains("RuleDraftRow("))
+        XCTAssertTrue(source.contains("await refreshRules()"))
     }
 
     func testSettingsHostsEngineAndModelWithoutDuplicateProfileEditor() throws {
@@ -57,6 +60,9 @@ final class ThreeTabNavigationTests: XCTestCase {
         XCTAssertTrue(engine.contains("重启引擎"))
         XCTAssertTrue(engine.contains("配置目录"))
         XCTAssertTrue(engine.contains("engineLogExists"))
+        XCTAssertTrue(settings.contains("addingConfirmation"))
+        XCTAssertFalse(settings.contains("confirmSink = true"))
+        XCTAssertFalse(settings.contains("confirmDryRun = true"))
     }
 
     private static func appSource(_ name: String) throws -> String {

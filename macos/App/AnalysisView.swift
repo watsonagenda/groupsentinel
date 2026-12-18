@@ -31,7 +31,9 @@ struct AnalysisView: View {
         VStack(spacing: 0) {
             if dataLoaded {
                 if let message = failure.inlineMessage {
-                    RefreshErrorBanner(message: message) { Task { await load(initial: false) } }
+                    RefreshErrorBanner(message: message) {
+                        Task { await loadAndStartPolling(initial: false) }
+                    }
                     Divider()
                 }
                 ScrollView {
@@ -57,11 +59,11 @@ struct AnalysisView: View {
                         if let job = status.job, job.status == "failed" {
                             StatusNotice(
                                 level: .danger,
-                                message: "上次分析失败：\(job.error.isEmpty ? "未知错误" : job.error)。可以回到「训练」页重新发起。"
+                                message: "上次分析失败：\(job.error.isEmpty ? "未知错误" : job.error)。可以回到「采样与纠正」重新发起。"
                             )
                         }
                         if status.latest == nil {
-                            Text("还没有分析结果。先到「看板」或「训练」页确认样本，再开始分析。")
+                            Text("还没有分析结果。先在「看板」纠正样本，或从「采样与纠正」完成一轮采样，再开始分析。")
                                 .font(TypographyRole.body.font)
                                 .foregroundStyle(DesignColor.textSecondary)
                         }
@@ -77,11 +79,10 @@ struct AnalysisView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationTitle("分析")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    pollToken = UUID()
+                    Task { await loadAndStartPolling(initial: false) }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -90,16 +91,16 @@ struct AnalysisView: View {
                 .disabled(loading)
             }
         }
-        .task { await load(initial: true) }
+        .task { await loadAndStartPolling(initial: true) }
         .onReceive(NotificationCenter.default.publisher(for: .qunshaoEngineReady)) { _ in
-            Task { await load(initial: false) }
+            Task { await loadAndStartPolling(initial: false) }
         }
         .task(id: pollToken) { await pollIfNeeded() }
         .confirmationDialog("采纳这次分析？", isPresented: $confirmAccept, titleVisibility: .visible) {
             Button("采纳所选规则并保存画像") { Task { await accept() } }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("采纳不可撤销；若对规则不满意，可以先不采纳，或在「机制」页停用/删除。")
+            Text("采纳不可撤销；若对规则不满意，可以先不采纳，或在「规则」列表停用/删除。")
         }
     }
 
@@ -201,7 +202,7 @@ struct AnalysisView: View {
                         .font(TypographyRole.heading.font)
                         .foregroundStyle(DesignColor.text)
                     Toggle("把新画像写入 profile.md（下一次判定起生效）", isOn: $applyProfile)
-                    Toggle("创建后立即启用所选规则（默认停用，可稍后在「机制」页开启）", isOn: $enableNow)
+                    Toggle("创建后立即启用所选规则（默认停用，可稍后在「规则」列表开启）", isOn: $enableNow)
                     Button("采纳所选规则并保存画像") { confirmAccept = true }
                         .disabled(loading || selectedRuleIdxs.isEmpty)
                 }
@@ -209,7 +210,7 @@ struct AnalysisView: View {
         } else {
             StatusNotice(
                 level: .success,
-                message: "这次分析已于 \(Self.timeText(a.acceptedAt)) 采纳。规则可在「机制」页管理。"
+                message: "这次分析已于 \(Self.timeText(a.acceptedAt)) 采纳。规则可在「规则」列表管理。"
             )
         }
     }
@@ -220,11 +221,18 @@ struct AnalysisView: View {
             title: "分析没能取到数据",
             message: message,
             actionTitle: "重试",
-            action: { Task { await load(initial: true) } }
+            action: { Task { await loadAndStartPolling(initial: true) } }
         )
     }
 
     // MARK: - 数据与动作
+
+    private func loadAndStartPolling(initial: Bool) async {
+        await load(initial: initial)
+        if running {
+            pollToken = UUID()
+        }
+    }
 
     private func load(initial: Bool = false) async {
         loading = true
@@ -270,8 +278,10 @@ struct AnalysisView: View {
             _ = try await model.startAnalysis(sessionID: nil)
             notice = "分析已开始"
             actionError = nil
-            pollToken = UUID()
             await load()
+            if running {
+                pollToken = UUID()
+            }
         } catch { actionError = error.localizedDescription }
     }
 

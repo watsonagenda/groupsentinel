@@ -19,6 +19,7 @@ public enum LayoutMetrics {
     public static let sidebarMinWidth: CGFloat = 200
     public static let sidebarIdealWidth: CGFloat = 230
     public static let detailMinWidth: CGFloat = 620
+    public static let labelColumnWidth: CGFloat = 72
 }
 
 public enum TypographyRole: String, CaseIterable, Sendable {
@@ -66,6 +67,7 @@ public enum DesignColor {
     public static let separator = Color(.separatorColor)
     public static let selected = Color(.selectedControlColor)
     public static let accent = Color.accentColor
+    public static let onAccent = Color(nsColor: .white)
     public static let success = Color(nsColor: .systemGreen)
     public static let warning = Color(nsColor: .systemOrange)
     public static let danger = Color(nsColor: .systemRed)

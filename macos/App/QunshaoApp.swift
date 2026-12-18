@@ -19,26 +19,8 @@ struct QunshaoApp: App {
         WindowGroup("群哨（预览）") {
             NavigationSplitView {
                 List(selection: $activeSidebar) {
-                    Section {
-                        ForEach(AppSidebar.monitorGroup) { item in
-                            sidebarRow(item)
-                        }
-                    } header: {
-                        sidebarHeader("监控")
-                    }
-                    Section {
-                        ForEach(AppSidebar.tuningGroup) { item in
-                            sidebarRow(item)
-                        }
-                    } header: {
-                        sidebarHeader("调优")
-                    }
-                    Section {
-                        ForEach(AppSidebar.systemGroup) { item in
-                            sidebarRow(item)
-                        }
-                    } header: {
-                        sidebarHeader("系统")
+                    ForEach(AppSidebar.allCases) { item in
+                        sidebarRow(item)
                     }
                 }
                 .listStyle(.sidebar)
@@ -99,12 +81,6 @@ struct QunshaoApp: App {
                     await model.refreshStatus()
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .qunshaoSelectSidebar)) { note in
-                if let raw = note.userInfo?["sidebar"] as? String,
-                   let item = AppSidebar(rawValue: raw) {
-                    activeSidebar = item
-                }
-            }
             .onChange(of: model.setupGuidance) { _, guidance in
                 guard let guidance, !guidance.isComplete, !wizardDeferred, !wizardVisible else { return }
                 guard let draft = model.makeSetupWizardDraft() else { return }
@@ -119,7 +95,7 @@ struct QunshaoApp: App {
 
     private func sidebarRow(_ item: AppSidebar) -> some View {
         NavigationLink(value: item) {
-            if item == .deferred {
+            if item == .board {
                 HStack {
                     Label(item.title, systemImage: item.image)
                     if let pending = model.pending, pending > 0 {
@@ -139,33 +115,15 @@ struct QunshaoApp: App {
         }
     }
 
-    private func sidebarHeader(_ text: String) -> some View {
-        Text(text)
-            .font(TypographyRole.caption.font)
-            .foregroundStyle(DesignColor.textSecondary)
-    }
-
     @ViewBuilder
     private var sidebarContent: some View {
         switch activeSidebar {
         case .board:
             BoardView(model: model)
-        case .deferred:
-            DeferredView(model: model)
-        case .digest:
-            DigestView(model: model)
-        case .training:
-            TrainingView(model: model)
-        case .analysis:
-            AnalysisView(model: model)
         case .rules:
             RulesView(model: model)
-        case .assistant:
-            AssistantView(model: model)
         case .settings:
             SettingsView(model: model)
-        case .engine:
-            ContentView(model: model)
         case nil:
             BoardView(model: model)
         }
@@ -182,51 +140,25 @@ struct QunshaoApp: App {
 }
 
 enum AppSidebar: String, CaseIterable, Identifiable, Hashable {
-    case board, deferred, digest, training, analysis, rules, assistant, settings, engine
-
-    /// 侧边栏三段：看的 / 调的 / 系统的。让九项有扫描顺序，而不是一列平铺。
-    static let monitorGroup: [AppSidebar] = [.board, .deferred, .digest]
-    static let tuningGroup: [AppSidebar] = [.training, .analysis, .rules, .assistant]
-    static let systemGroup: [AppSidebar] = [.settings, .engine]
+    case board, rules, settings
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .board: return "看板"
-        case .deferred: return "待定"
-        case .digest: return "日报"
-        case .training: return "训练"
-        case .analysis: return "分析"
-        case .rules: return "机制"
-        case .assistant: return "助理"
+        case .rules: return "规则"
         case .settings: return "设置"
-        case .engine: return "引擎"
         }
     }
 
     var image: String {
         switch self {
         case .board: return "rectangle.split.3x1"
-        case .deferred: return "tray.full"
-        case .digest: return "doc.text"
-        case .training: return "graduationcap"
-        case .analysis: return "wand.and.stars"
-        case .rules: return "text.badge.checkmark"
-        case .assistant: return "bubble.left.and.text.bubble.right"
+        case .rules: return "list.bullet.rectangle"
         case .settings: return "gearshape"
-        case .engine: return "cpu"
         }
     }
-}
-
-extension Notification.Name {
-    static let qunshaoSelectSidebar = Notification.Name("QunshaoSelectSidebar")
-}
-
-/// 「去填写」→ 打开向导。这里保留扩展位置，避免其它页面继续引用旧通知名。
-extension SetupGuidanceBanner {
-    static let selectSettingsNotification = Notification.Name("QunshaoSelectSidebar")
 }
 
 /// 未填齐必填配置时常驻；填齐后由 ViewModel 重新读取 status 自动消失。
@@ -489,7 +421,7 @@ final class EngineViewModel: ObservableObject {
         return try await client.postConfig(req)
     }
 
-    // MARK: - 训练 / 分析 / 规则 / 助理（第 4 步）
+    // MARK: - 学习 / 分析 / 规则 / 助理
 
     func getTrain() async throws -> TrainStatus {
         guard let client else { throw EngineClientError.unauthorized }

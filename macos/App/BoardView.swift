@@ -8,11 +8,10 @@ struct BoardView: View {
     @ObservedObject var model: EngineViewModel
     @State private var board = BoardModel()
     @State private var stats: ReviewStats?
-    @State private var digest: DigestPreview?
-    @State private var groups: [GroupsResponse.Group] = []
     @State private var scopeHours = 24
     @State private var searchText = ""
-    @State private var layout: BoardLayout = .grouped
+    @State private var filter: BoardFilter = .all
+    @State private var showDigest = false
     @State private var lastError: String?
     @State private var loading = false
 
@@ -47,7 +46,7 @@ struct BoardView: View {
     }
 
     private var selectedSeqs: [Int64] { Array(selection).sorted() }
-    private var visibleBoard: BoardModel {
+    private var searchFilteredBoard: BoardModel {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return board }
         return BoardModel(cards: board.cards.filter { card in
@@ -55,6 +54,15 @@ struct BoardView: View {
                 .compactMap { $0 }
                 .contains { $0.localizedCaseInsensitiveContains(query) }
         })
+    }
+    private var visibleBoard: BoardModel {
+        searchFilteredBoard.filtered(by: filter)
+    }
+
+    private func count(for option: BoardFilter) -> Int {
+        option == .all
+            ? searchFilteredBoard.cards.count
+            : searchFilteredBoard.cards.filter { option.includes($0.lane) }.count
     }
 
     var body: some View {
@@ -93,23 +101,23 @@ struct BoardView: View {
             // 引擎就绪前 client 还是 nil，请求发不出去；就绪后重新拉一次。
             Task { await load() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .qunshaoDataChanged)) { _ in
-            Task { await load() }
-        }
         .searchable(text: $searchText, placement: .toolbar, prompt: "搜索消息")
         .navigationTitle("看板")
         .onChange(of: searchText) { _, _ in
             selection.removeAll()
         }
+        .onChange(of: filter) { _, _ in
+            selection.removeAll()
+        }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Picker("布局", selection: $layout) {
-                    ForEach(BoardLayout.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
+                Button {
+                    showDigest = true
+                } label: {
+                    Label("日报", systemImage: "doc.text")
                 }
-                .pickerStyle(.segmented)
-                .fixedSize()
+                .help("打开日报预览")
+                .accessibilityLabel("打开日报预览")
 
                 Button {
                     Task { await load() }
@@ -120,6 +128,17 @@ struct BoardView: View {
                 .accessibilityLabel("刷新看板")
                 .disabled(loading)
             }
+        }
+        .sheet(isPresented: $showDigest) {
+            NavigationStack {
+                DigestView(model: model)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("完成") { showDigest = false }
+                        }
+                    }
+            }
+            .frame(minWidth: 720, minHeight: 520)
         }
         .alert(item: $confirmRequest) { req in
             Alert(
@@ -141,6 +160,19 @@ struct BoardView: View {
                     .foregroundStyle(DesignColor.textSecondary)
                 Spacer(minLength: Spacing.s)
                 scopePicker
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Spacing.s) {
+                    ForEach(BoardFilter.allCases) { option in
+                        BoardFilterChip(
+                            filter: option,
+                            count: count(for: option),
+                            selected: filter == option
+                        ) {
+                            filter = option
+                        }
+                    }
+                }
             }
             if !selection.isEmpty {
                 HStack(spacing: Spacing.s) {
@@ -180,32 +212,35 @@ struct BoardView: View {
         .fixedSize()
     }
 
-    @ViewBuilder
     private var lanes: some View {
-        switch layout {
-        case .grouped:
-            GroupedBoardList(
-                board: visibleBoard,
-                selection: $selection,
-                onReview: { card, newLane in Task { await review(card.seq, to: newLane) } }
-            )
-        case .horizontal:
-            HorizontalBoardLanes(
-                board: visibleBoard,
-                selection: $selection,
-                onReview: { card, newLane in Task { await review(card.seq, to: newLane) } }
-            )
-        }
+        GroupedBoardList(
+            board: visibleBoard,
+            lanes: filter.includedLanes,
+            selection: $selection,
+            onReview: { card, newLane in Task { await review(card.seq, to: newLane) } }
+        )
     }
 
     private var emptyState: some View {
         UnavailableState(
             systemImage: searchText.isEmpty ? "tray" : "magnifyingglass",
-            title: searchText.isEmpty ? "这个范围没有消息" : "没有匹配的消息",
-            message: searchText.isEmpty ? "消息进来后，AI 会把它们分到这里。" : "换个关键词试试。",
+            title: emptyTitle,
+            message: emptyMessage,
             actionTitle: "刷新",
             action: { Task { await load() } }
         )
+    }
+
+    private var emptyTitle: String {
+        if !searchText.isEmpty { return "没有匹配的消息" }
+        if filter != .all { return "\(filter.title)里暂时没有消息" }
+        return "这个范围没有消息"
+    }
+
+    private var emptyMessage: String {
+        if !searchText.isEmpty { return "换个关键词，或切回「全部」再看看。" }
+        if filter != .all { return "可以切回「全部」查看其他消息。" }
+        return "消息进来后，AI 会把它们分到这里。"
     }
 
     /// 取数失败必须显式报错：404 之类的失败不能伪装成「没有卡片」。
@@ -228,9 +263,6 @@ struct BoardView: View {
                     .disabled(loading)
             }
             Spacer()
-            if let digest {
-                Text("日报（\(digest.hours) 小时）预览")
-            }
         }
         .font(TypographyRole.caption.font)
         .foregroundStyle(DesignColor.textSecondary)
@@ -249,8 +281,6 @@ struct BoardView: View {
             selection.removeAll()
             lastError = nil
             await loadStats()
-            digest = try? await model.getDigestPreview(hours: scopeHours)
-            groups = (try? await model.getGroups())?.groups ?? []
         } catch {
             lastError = error.localizedDescription
         }
@@ -340,39 +370,44 @@ struct BoardView: View {
     }
 }
 
-private extension Notification.Name {
-    static let qunshaoDataChanged = Notification.Name("QunshaoDataChanged")
-}
-
-// MARK: - 布局原型
-
-enum BoardLayout: String, CaseIterable, Identifiable {
-    case grouped
-    case horizontal
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .grouped: return "分组"
-        case .horizontal: return "横向"
-        }
-    }
-}
-
-private let laneWidth: CGFloat = 300
 private let boardContentMaxWidth: CGFloat = 720
 private let laneAccentWidth: CGFloat = 3
 
+private struct BoardFilterChip: View {
+    let filter: BoardFilter
+    let count: Int
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("\(filter.title) \(count)")
+                .font(TypographyRole.caption.font.weight(.medium).monospacedDigit())
+                .foregroundStyle(selected ? DesignColor.onAccent : DesignColor.accent)
+                .padding(.horizontal, Spacing.m)
+                .padding(.vertical, Spacing.xs)
+                .background(
+                    Capsule().fill(
+                        selected ? DesignColor.accent : DesignColor.accent.opacity(0.15)
+                    )
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(filter.title)，\(count) 条")
+        .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
+    }
+}
+
 private struct GroupedBoardList: View {
     let board: BoardModel
+    let lanes: [Lane]
     @Binding var selection: Set<Int64>
     let onReview: (Card, Lane) -> Void
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.xxl) {
-                ForEach(BoardModel.laneOrder, id: \.self) { lane in
+                ForEach(lanes, id: \.self) { lane in
                     VStack(alignment: .leading, spacing: Spacing.m) {
                         HStack(spacing: Spacing.s) {
                             Circle()
@@ -415,83 +450,6 @@ private struct GroupedBoardList: View {
             .padding(Spacing.l)
             .frame(maxWidth: boardContentMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
-        }
-    }
-
-    private func toggle(_ card: Card) -> () -> Void {
-        {
-            if selection.contains(card.seq) {
-                selection.remove(card.seq)
-            } else {
-                selection.insert(card.seq)
-            }
-        }
-    }
-}
-
-private struct HorizontalBoardLanes: View {
-    let board: BoardModel
-    @Binding var selection: Set<Int64>
-    let onReview: (Card, Lane) -> Void
-
-    var body: some View {
-        // 双向 ScrollView 会把小于视口的内容居中；撑到视口尺寸后再顶左对齐，
-        // 同时保留短内容的自然留白与长列表的横向、纵向滚动能力。
-        GeometryReader { viewport in
-            ScrollView([.horizontal, .vertical]) {
-                HStack(alignment: .top, spacing: Spacing.l) {
-                    ForEach(BoardModel.laneOrder, id: \.self) { lane in
-                        VStack(alignment: .leading, spacing: Spacing.m) {
-                            HStack(spacing: Spacing.s) {
-                                Circle()
-                                    .fill(lane.boardColor)
-                                    .frame(width: Spacing.s, height: Spacing.s)
-                                    .accessibilityHidden(true)
-                                Text(LaneText.name(lane))
-                                    .font(TypographyRole.heading.font)
-                                Text("\(board.count(in: lane))")
-                                    .font(TypographyRole.caption.font.monospacedDigit())
-                                    .foregroundStyle(DesignColor.textSecondary)
-                                Spacer()
-                            }
-                            .padding(.horizontal, Spacing.m)
-                            .padding(.vertical, Spacing.s)
-                            .background(
-                                RoundedRectangle(cornerRadius: Radius.control)
-                                    .fill(DesignColor.separator.opacity(0.35))
-                            )
-
-                            let cards = board.cards(in: lane)
-                            if cards.isEmpty {
-                                Text("—")
-                                    .font(TypographyRole.caption.font)
-                                    .foregroundStyle(DesignColor.textTertiary)
-                                    .padding(.vertical, Spacing.s)
-                            } else {
-                                LazyVStack(spacing: Spacing.m) {
-                                    ForEach(cards) { card in
-                                        BoardCardRow(
-                                            card: card,
-                                            selected: selection.contains(card.seq),
-                                            onToggle: toggle(card),
-                                            onReview: { newLane in onReview(card, newLane) }
-                                        )
-                                        .transition(.move(edge: .top).combined(with: .opacity))
-                                    }
-                                }
-                                .animation(Motion.snappy, value: cards.map(\.id))
-                            }
-                        }
-                        .frame(width: laneWidth)
-                    }
-                }
-                .padding(Spacing.l)
-                .frame(
-                    minWidth: viewport.size.width,
-                    minHeight: viewport.size.height,
-                    alignment: .topLeading
-                )
-            }
         }
     }
 

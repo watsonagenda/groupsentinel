@@ -6,6 +6,7 @@ import QunshaoDesign
 /// 业务门槛由服务端裁决：dry_run、LLM 状态、最少确认数、采样参数。
 struct TrainingView: View {
     @ObservedObject var model: EngineViewModel
+    let onAnalysisStarted: () -> Void
 
     @State private var train = TrainStatus.empty
     @State private var config: ConfigSnapshot?
@@ -19,6 +20,11 @@ struct TrainingView: View {
     @State private var confirmAbandon = false
     @State private var pollToken = UUID()
     @State private var dataLoaded = false
+
+    init(model: EngineViewModel, onAnalysisStarted: @escaping () -> Void = {}) {
+        _model = ObservedObject(wrappedValue: model)
+        self.onAnalysisStarted = onAnalysisStarted
+    }
 
     private var failure: LoadFailurePresentation {
         LoadFailurePresentation(hasData: dataLoaded, message: errorText)
@@ -48,7 +54,9 @@ struct TrainingView: View {
         VStack(spacing: 0) {
             if dataLoaded {
                 if let message = failure.inlineMessage {
-                    RefreshErrorBanner(message: message) { Task { await load(initial: false) } }
+                    RefreshErrorBanner(message: message) {
+                        Task { await loadAndStartPolling(initial: false) }
+                    }
                     Divider()
                 }
                 ScrollView {
@@ -88,11 +96,10 @@ struct TrainingView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationTitle("训练")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    pollToken = UUID()
+                    Task { await loadAndStartPolling(initial: false) }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -101,9 +108,9 @@ struct TrainingView: View {
                 .disabled(loading)
             }
         }
-        .task { await load(initial: true) }
+        .task { await loadAndStartPolling(initial: true) }
         .onReceive(NotificationCenter.default.publisher(for: .qunshaoEngineReady)) { _ in
-            Task { await load(initial: false) }
+            Task { await loadAndStartPolling(initial: false) }
         }
         .task(id: pollToken) {
             await pollIfNeeded()
@@ -134,7 +141,7 @@ struct TrainingView: View {
                             .foregroundStyle(DesignColor.warning)
                     }
                     if cfg.llm.provider == "off" {
-                        Text("LLM 未启用（provider=off），采样没有意义。请先在 config.yaml 里启用模型。")
+                        Text("模型服务已关闭，采样没有意义。请先到「设置」启用模型服务。")
                             .font(TypographyRole.body.font)
                             .foregroundStyle(DesignColor.danger)
                     }
@@ -157,7 +164,7 @@ struct TrainingView: View {
                     Button("开始采样") { Task { await start() } }
                         .disabled(loading || targetCount < 10 || targetHours < 1)
                     if let s = session, s.status == "done" {
-                        Text("上一次采样 \(s.id) 已完成，可在「机制」页查看它产出的规则。")
+                        Text("上一次采样 \(s.id) 已完成，可在「规则」页查看它产出的规则。")
                             .font(TypographyRole.caption.font)
                             .foregroundStyle(DesignColor.textSecondary)
                     }
@@ -188,7 +195,7 @@ struct TrainingView: View {
                         .font(TypographyRole.caption.font)
                         .foregroundStyle(DesignColor.textSecondary)
                 } else if isAnalyzing {
-                    Text("分析已开始，结果在「分析」页。")
+                    Text("分析已开始，结果可在上方切换到「分析与采纳」查看。")
                         .font(TypographyRole.body.font)
                         .foregroundStyle(NoticeLevel.info.color)
                 }
@@ -232,7 +239,9 @@ struct TrainingView: View {
                                 .foregroundStyle(NoticeLevel.info.color)
                         }
                         Spacer()
-                        Button("刷新") { pollToken = UUID() }
+                        Button("刷新") {
+                            Task { await loadAndStartPolling(initial: false) }
+                        }
                             .disabled(loading)
                     }
                 }
@@ -262,11 +271,18 @@ struct TrainingView: View {
             title: "训练没能取到数据",
             message: message,
             actionTitle: "重试",
-            action: { Task { await load(initial: true) } }
+            action: { Task { await loadAndStartPolling(initial: true) } }
         )
     }
 
     // MARK: - 数据与动作
+
+    private func loadAndStartPolling(initial: Bool) async {
+        await load(initial: initial)
+        if isCollecting || isAnalyzing {
+            pollToken = UUID()
+        }
+    }
 
     private func load(initial: Bool = false) async {
         loading = true
@@ -309,8 +325,10 @@ struct TrainingView: View {
             train = try await model.startTrain(targetCount: targetCount, targetHours: targetHours)
             notice = "采样已开始"
             actionError = nil
-            pollToken = UUID()
             await load()
+            if isCollecting || isAnalyzing {
+                pollToken = UUID()
+            }
         } catch { actionError = error.localizedDescription }
     }
 
@@ -345,10 +363,13 @@ struct TrainingView: View {
         guard let session else { return }
         do {
             _ = try await model.startAnalysis(sessionID: session.id)
-            notice = "分析已开始，完成后会出现在「分析」页"
+            notice = "分析已开始，完成后会显示在「分析与采纳」"
             actionError = nil
-            pollToken = UUID()
             await load()
+            if isCollecting || isAnalyzing {
+                pollToken = UUID()
+            }
+            onAnalysisStarted()
         } catch { actionError = error.localizedDescription }
     }
 

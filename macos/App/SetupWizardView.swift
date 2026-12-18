@@ -15,13 +15,12 @@ struct SetupWizardView: View {
     @State private var isSaving = false
     @State private var errorText: String?
     @State private var savedAck: ConfigSaveAck?
-    @State private var confirmSinkChange = false
-    @State private var confirmDisableDryRun = false
     @State private var confirmation: WizardConfirmation?
 
     private struct WizardConfirmation: Identifiable {
         let id = UUID()
         let message: String
+        let request: ConfigPutRequest
     }
 
     var body: some View {
@@ -82,12 +81,11 @@ struct SetupWizardView: View {
                     title: Text("这个操作会改变群哨的行为"),
                     message: Text(item.message),
                     primaryButton: .default(Text("确认")) {
-                        Task { await save() }
+                        let confirmed = item.request
+                        confirmation = nil
+                        Task { await send(confirmed) }
                     },
-                    secondaryButton: .cancel {
-                        confirmSinkChange = false
-                        confirmDisableDryRun = false
-                    }
+                    secondaryButton: .cancel { confirmation = nil }
                 )
             }
             .overlay {
@@ -174,25 +172,23 @@ struct SetupWizardView: View {
     }
 
     private func save() async {
+        await send(draft.buildRequest())
+    }
+
+    private func send(_ request: ConfigPutRequest) async {
         isSaving = true
         defer { isSaving = false }
         do {
-            var request = draft.buildRequest()
-            if confirmSinkChange { request.confirmSinkChange = true }
-            if confirmDisableDryRun { request.confirmDisableDryRun = true }
             let ack = try await model.postConfig(request)
             errorText = nil
-            confirmSinkChange = false
-            confirmDisableDryRun = false
             savedAck = ack
             draft.clearSecrets()
         } catch let error as EngineClientError {
             if case .needsConfirmation(let code, let message) = error {
-                switch code {
-                case .confirmSinkChange: confirmSinkChange = true
-                case .confirmDisableDryRun: confirmDisableDryRun = true
-                }
-                confirmation = WizardConfirmation(message: message)
+                confirmation = WizardConfirmation(
+                    message: message,
+                    request: ConfigEditDraft.addingConfirmation(to: request, for: code)
+                )
             } else {
                 errorText = error.localizedDescription
             }
