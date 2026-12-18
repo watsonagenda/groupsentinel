@@ -2,11 +2,13 @@ package app
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/watsonagenda/groupsentinel/internal/supervisor"
 )
@@ -121,6 +123,35 @@ func TestShouldCleanupStale(t *testing.T) {
 	state := filepath.Join(dir, "app_state.json")
 	if _, err := supervisor.CleanupStale(state, "", func(string, ...any) {}); err != nil {
 		t.Fatalf("无状态文件时应直接返回：%v", err)
+	}
+}
+
+// 看门狗不能只打日志。父进程消失后必须取消运行上下文，让 runCtx 走
+// `收到退出信号，正在收尾` 的完整关闭路径，否则伴随进程会残留。
+func TestWatchParentCancelsContextWhenParentExits(t *testing.T) {
+	oldParentAliveFn := parentAliveFn
+	parentAliveFn = func(int) bool { return false }
+	t.Cleanup(func() { parentAliveFn = oldParentAliveFn })
+
+	pid := 12345
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	stopped := make(chan struct{}, 1)
+	stop := func() {
+		cancel()
+		stopped <- struct{}{}
+	}
+	go func() {
+		watchParent(ctx, pid, 10*time.Millisecond, func(string, ...any) {}, stop)
+	}()
+	select {
+	case <-stopped:
+		if ctx.Err() == nil {
+			t.Fatal("停止回调必须取消运行上下文")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("父进程消失后 context 未被取消")
 	}
 }
 

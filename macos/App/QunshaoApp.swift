@@ -255,6 +255,9 @@ final class EngineViewModel: ObservableObject {
     private var latestStatus: StatusResponse?
     /// 引擎配置所在目录。握手时就记下，引擎退出后仍可用（查日志/重启都要用）。
     @Published private(set) var configDirectory: String = ""
+    @Published private(set) var messageEngineStatus: MessageEngineCommand.Status?
+    @Published private(set) var isQQApplicationInstalled: Bool = false
+    private var configPath: String?
     private var client: EngineClient?
     private var started = false
 
@@ -268,6 +271,16 @@ final class EngineViewModel: ObservableObject {
         _ = EngineRuntime.shared.shutdownBlocking()
         started = false
         startIfNeeded()
+    }
+
+    func refreshMessageEngineStatus() async {
+        let status = try? await runMessageEngineCommand(.status)
+        messageEngineStatus = status.flatMap { raw in
+            try? JSONDecoder().decode(MessageEngineCommand.Status.self, from: Data(raw.utf8))
+        }
+        isQQApplicationInstalled = FileManager.default.fileExists(
+            atPath: URL(fileURLWithPath: "/Applications/QQ.app", isDirectory: true).path
+        )
     }
 
     private func start() {
@@ -298,12 +311,16 @@ final class EngineViewModel: ObservableObject {
                         return
                     }
                     self.client = try? EngineClient.from(handshake: handshake)
+                    self.configPath = handshake.configPath
                     self.configDirectory = (handshake.configPath as NSString).deletingLastPathComponent
                     self.state = .running(handshake)
                     // 各视图的首次加载可能跑在 client 就绪之前（那时请求发不出去），
                     // 这里统一通知它们重新加载。
                     NotificationCenter.default.post(name: .qunshaoEngineReady, object: nil)
-                    Task { await self.refreshStatus() }
+                    Task {
+                        await self.refreshStatus()
+                        await self.refreshMessageEngineStatus()
+                    }
                 }
             }, onExit: { [weak self] code in
                 Task { @MainActor in
@@ -420,6 +437,59 @@ final class EngineViewModel: ObservableObject {
     func postConfig(_ req: ConfigPutRequest) async throws -> ConfigSaveAck {
         guard let client else { throw EngineClientError.unauthorized }
         return try await client.postConfig(req)
+    }
+
+    /// 调用引擎命令还原 QQ 入口；还原后重启，防止旧监督器继续拉起受管 QQ。
+    func restoreQQ() async throws {
+        guard let binary = EngineDiscovery.locate() else {
+            throw RestoreQQError.failed("找不到 qunshao-engine（应随 .app 打包在 Contents/Resources）")
+        }
+        guard let action = RestoreQQAction(
+            binaryURL: binary,
+            workingDirectory: effectiveWorkingDirectory
+        ) else {
+            throw RestoreQQError.failed("找不到可用的配置目录")
+        }
+        _ = try await action.run()
+        restart()
+        await refreshStatus()
+    }
+
+    func installMessageEngine() async throws {
+        _ = try await runMessageEngineCommand(.install)
+        await refreshMessageEngineStatus()
+    }
+
+    @discardableResult
+    private func runMessageEngineCommand(_ action: MessageEngineCommand.Action) async throws -> String {
+        guard let binary = EngineDiscovery.locate() else {
+            throw MessageEngineCommandError.failed("找不到 qunshao-engine（应随 .app 打包在 Contents/Resources）")
+        }
+        guard let command = MessageEngineCommand(
+            binaryURL: binary,
+            workingDirectory: effectiveWorkingDirectory
+        ) else {
+            throw MessageEngineCommandError.failed("找不到可用的配置目录")
+        }
+        return try await command.run(action)
+    }
+
+    private var effectiveWorkingDirectory: URL {
+        if let path = configPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !path.isEmpty {
+            return URL(fileURLWithPath: path).deletingLastPathComponent()
+        }
+        let environmentDirectory = ProcessInfo.processInfo.environment["QUNSHAO_CONFIG_DIR"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !environmentDirectory.isEmpty {
+            return URL(fileURLWithPath: environmentDirectory)
+        }
+        let configured = configDirectory
+        if !configured.isEmpty {
+            return URL(fileURLWithPath: configured)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("qunshao")
     }
 
     // MARK: - 训练 / 分析 / 规则 / 助理（第 4 步）

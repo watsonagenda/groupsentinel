@@ -24,7 +24,7 @@ let package = Package(
         ),
         .testTarget(
             name: "QunshaoEngineTests",
-            dependencies: ["QunshaoEngine"],
+            dependencies: ["QunshaoEngine", "QunshaoApp"],
             path: "Tests/QunshaoEngineTests",
             exclude: ["Fixtures"]
         ),

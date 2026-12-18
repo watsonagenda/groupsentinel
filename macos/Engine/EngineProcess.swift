@@ -75,6 +75,8 @@ public final class EngineProcess: EngineManaging, @unchecked Sendable {
         var env = ProcessInfo.processInfo.environment
         // 告诉引擎「谁是我」：壳被强杀时引擎据此收尾，不留孤儿。
         env["QUNSHAO_PARENT_PID"] = String(ProcessInfo.processInfo.processIdentifier)
+        // 壳选择的 cwd 就是配置目录；显式传给引擎，避免握手回落到默认目录。
+        env["QUNSHAO_DIR"] = workingDirectory.path
         process.environment = env
 
         stdoutPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in

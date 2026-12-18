@@ -1,6 +1,9 @@
 /qunshao
 /qunshao.exe
 data/
+# protocol/src is an upstream snapshot; its package-level data/ directory is source code.
+!protocol/src/packages/napcat-core/data/
+!protocol/src/packages/napcat-core/data/**
 *.ndjson
 .env
 dist/

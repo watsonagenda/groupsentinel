@@ -7,12 +7,12 @@ package app
 const InitTemplate = `# 群哨配置模板（init 生成）
 account:
   master_qq: ""        # 你的主号 QQ：在目标群里发命令时据此识别你（可选；群哨没有私聊通道）
-  bot_qq: ""           # 协议端登录的小号，仅作记录
+  bot_qq: ""           # 消息引擎登录的小号，仅作记录
 
 source:
   host: 127.0.0.1      # OneBot 反向 WS 监听地址；改 0.0.0.0 时务必保留下面的 token
-  port: 8091           # 协议端连这里，例如 ws://<机器IP>:8091
-  access_token: "REPLACE_WITH_ACCESS_TOKEN"  # init 已自动生成；协议端里填同一个
+  port: 8091           # 消息引擎连这里，例如 ws://<机器IP>:8091
+  access_token: "REPLACE_WITH_ACCESS_TOKEN"  # init 已自动生成；消息引擎里填同一个
 
 rules:
   group_allowlist:           # 【必填】只监控这些群号，替换成真实群号
@@ -107,10 +107,10 @@ app:
   #     command: ["node", "proxy.mjs"]
   #     dir: "~/groupsentinel-test/llm-proxy"
   #     port: 8788             # 本机 TCP 健康检查
-  #   - name: qq               # QQ + NapCat 协议端
+  #   - name: qq               # QQ + 消息引擎
   #     command: ["/Applications/QQ.app/Contents/MacOS/QQ", "--no-sandbox", "-q", "123456"]
   #     dir: "~/groupsentinel-test/napcat-mac"
-  #     health: onebot         # 以「协议端已连上群哨」为健康标准
+  #     health: onebot         # 以「消息引擎已连上群哨」为健康标准
   # restart:                   # 自动补链的约束，防止崩溃循环
   #   max_restarts: 5          # 30 分钟窗口内最多自动重启次数
   #   window_minutes: 30
