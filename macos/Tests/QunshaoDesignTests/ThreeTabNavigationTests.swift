@@ -1,0 +1,75 @@
+import XCTest
+
+final class ThreeTabNavigationTests: XCTestCase {
+    func testSidebarDeclaresOnlyBoardRulesAndSettings() throws {
+        let source = try Self.appSource("QunshaoApp.swift")
+        let start = try XCTUnwrap(source.range(of: "enum AppSidebar"))
+        let end = try XCTUnwrap(
+            source.range(of: "extension Notification.Name", range: start.upperBound..<source.endIndex)
+        )
+        let sidebar = String(source[start.lowerBound..<end.lowerBound])
+
+        XCTAssertTrue(sidebar.contains("case board, rules, settings"))
+        XCTAssertFalse(sidebar.contains("case deferred"))
+        XCTAssertFalse(sidebar.contains("case digest"))
+        XCTAssertFalse(sidebar.contains("case training"))
+        XCTAssertFalse(sidebar.contains("case analysis"))
+        XCTAssertFalse(sidebar.contains("case assistant"))
+        XCTAssertFalse(sidebar.contains("case engine"))
+        XCTAssertFalse(sidebar.contains("monitorGroup"))
+        XCTAssertFalse(sidebar.contains("tuningGroup"))
+        XCTAssertFalse(sidebar.contains("systemGroup"))
+        XCTAssertTrue(source.contains("ForEach(AppSidebar.allCases)"))
+    }
+
+    func testBoardHostsChipsAndDigestSheetWithoutLayoutSwitch() throws {
+        let source = try Self.appSource("BoardView.swift")
+
+        XCTAssertTrue(source.contains("BoardFilter.allCases"))
+        XCTAssertTrue(source.contains("BoardFilterChip"))
+        XCTAssertTrue(source.contains("showDigest"))
+        XCTAssertTrue(source.contains(".sheet(isPresented: $showDigest)"))
+        XCTAssertTrue(source.contains("DigestView(model: model)"))
+        XCTAssertFalse(source.contains("BoardLayout"))
+        XCTAssertFalse(source.contains("HorizontalBoardLanes"))
+    }
+
+    func testRulesHostsProfileRulesLearningAndAssistant() throws {
+        let source = try Self.appSource("RulesView.swift")
+
+        XCTAssertTrue(source.contains(".navigationTitle(\"规则\")"))
+        XCTAssertTrue(source.contains("个人画像"))
+        XCTAssertTrue(source.contains("规则列表"))
+        XCTAssertTrue(source.contains("从你的纠正中学习"))
+        XCTAssertTrue(source.contains("规则助理"))
+        XCTAssertTrue(source.contains("LearningSheet(model: model)"))
+        XCTAssertTrue(source.contains("RuleCreateSheet(model: model)"))
+    }
+
+    func testSettingsHostsEngineAndModelWithoutDuplicateProfileEditor() throws {
+        let settings = try Self.appSource("SettingsView.swift")
+        let engine = try Self.appSource("ContentView.swift")
+
+        XCTAssertTrue(settings.contains("ContentView(model: model)"))
+        XCTAssertTrue(settings.contains("模型服务"))
+        XCTAssertFalse(settings.contains("个人画像"))
+        XCTAssertFalse(settings.contains("清空生成画像"))
+        XCTAssertTrue(engine.contains("重启引擎"))
+        XCTAssertTrue(engine.contains("配置目录"))
+        XCTAssertTrue(engine.contains("engineLogExists"))
+    }
+
+    private static func appSource(_ name: String) throws -> String {
+        var url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        var app = url.appendingPathComponent("App")
+        while !FileManager.default.fileExists(atPath: app.path) {
+            let parent = url.deletingLastPathComponent()
+            if parent.path == url.path {
+                throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: app.path])
+            }
+            url = parent
+            app = url.appendingPathComponent("App")
+        }
+        return try String(contentsOf: app.appendingPathComponent(name), encoding: .utf8)
+    }
+}
