@@ -53,6 +53,23 @@ final class Step4Tests: XCTestCase {
         XCTAssertFalse(TrainStatus.empty.isActive)
     }
 
+    func testTrainingPollingSurvivesFirstRefreshFailureAfterStart() throws {
+        let collecting = try decode(TrainStatus.self,
+        #"{"session":{"id":"t1","status":"collecting"},"collected":3}"#)
+        let done = try decode(TrainStatus.self,
+        #"{"session":{"id":"t1","status":"done"},"collected":10}"#)
+        var polling = TrainingPollingState()
+
+        polling.startAccepted(collecting)
+        polling.refreshFailed()
+        XCTAssertTrue(polling.needsPolling)
+        XCTAssertEqual(polling.status.collected, 3)
+
+        polling.refreshSucceeded(done)
+        XCTAssertFalse(polling.needsPolling)
+        XCTAssertEqual(polling.status.collected, 10)
+    }
+
     // MARK: - 分析
 
     func testAnalysisStatusDecodesJobAndLatest() throws {
@@ -112,6 +129,33 @@ final class Step4Tests: XCTestCase {
         XCTAssertTrue(running.started)
         XCTAssertFalse(finished.started)
         XCTAssertFalse(empty.started)
+    }
+
+    func testAnalysisPollingSurvivesFirstRefreshFailureAfterStart() throws {
+        let ack = try decode(AnalysisStartAck.self,
+        #"{"job":{"id":"an_1","status":"running"}}"#)
+        var polling = AnalysisPollingState()
+
+        polling.startAccepted(ack)
+        polling.refreshFailed()
+        XCTAssertTrue(polling.needsPolling(for: .empty))
+
+        polling.refreshSucceeded(.empty)
+        XCTAssertFalse(polling.needsPolling(for: .empty))
+    }
+
+    func testAnalysisPollingStopsWhenRefreshReportsCompletedJob() throws {
+        let running = try decode(AnalysisStatus.self,
+        #"{"job":{"id":"an_1","status":"running"}}"#)
+        let done = try decode(AnalysisStatus.self,
+        #"{"job":{"id":"an_1","status":"done"}}"#)
+        var polling = AnalysisPollingState()
+
+        polling.refreshSucceeded(running)
+        XCTAssertTrue(polling.needsPolling(for: running))
+
+        polling.refreshSucceeded(done)
+        XCTAssertFalse(polling.needsPolling(for: done))
     }
 
     func testDigestPreviewScopesStayWithinServerRange() {
