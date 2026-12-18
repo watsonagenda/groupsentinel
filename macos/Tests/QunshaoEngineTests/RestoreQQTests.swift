@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 @testable import QunshaoEngine
 
 /// 还原 QQ 必须直接调用受控引擎命令：不经过 shell，也不新增其他能力。
@@ -52,6 +53,50 @@ final class RestoreQQTests: XCTestCase {
         }
     }
 
+    func testHungRestoreIsTerminatedAtTimeout() async throws {
+        let pidFile = tempDir.appendingPathComponent("pid.txt")
+        let script = try makeFakeEngine(#"""
+        printf '%s\n' "$$" > "\#(pidFile.path)"
+        trap '' TERM
+        echo restore-start
+        while :; do sleep 0.05; done
+        """#)
+        let action = try XCTUnwrap(
+            RestoreQQAction(binaryURL: script, workingDirectory: tempDir, timeout: 0.2)
+        )
+
+        // If the action regresses and never honors its timeout, kill the child so
+        // the test fails instead of hanging the whole CI job.
+        let guardian = Task {
+            do {
+                try await Task.sleep(nanoseconds: 3_000_000_000)
+            } catch {
+                return
+            }
+            if let raw = try? String(contentsOf: pidFile, encoding: .utf8),
+               let pid = Int32(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                kill(pid, SIGKILL)
+            }
+        }
+        defer { guardian.cancel() }
+
+        do {
+            _ = try await action.run()
+            XCTFail("阻塞命令必须超时")
+        } catch let error as RestoreQQError {
+            XCTAssertEqual(error.localizedDescription, "还原 QQ 超时")
+        }
+
+        let pid = try Int32(
+            String(contentsOf: pidFile, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        )!
+        XCTAssertTrue(
+            try await waitForRestoreProcessExit(seconds: 3) { !restoreProcessAlive(pid) },
+            "SIGKILL 后不得留下进程"
+        )
+    }
+
     func testNonFileWorkingDirectoryIsRejected() throws {
         let invalid = try XCTUnwrap(URL(string: "https://example.invalid"))
         XCTAssertNil(RestoreQQAction(binaryURL: tempDir, workingDirectory: invalid))
@@ -60,4 +105,20 @@ final class RestoreQQTests: XCTestCase {
     func testRootURLIsAcceptedBecauseProcessNeedsAWorkingDirectory() throws {
         XCTAssertNotNil(RestoreQQAction(binaryURL: tempDir, workingDirectory: URL(fileURLWithPath: "/")))
     }
+}
+
+private func waitForRestoreProcessExit(
+    seconds: TimeInterval,
+    _ condition: @escaping @Sendable () -> Bool
+) async throws -> Bool {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        if condition() { return true }
+        try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    return condition()
+}
+
+private func restoreProcessAlive(_ pid: Int32) -> Bool {
+    kill(pid, 0) == 0 || errno == EPERM
 }
