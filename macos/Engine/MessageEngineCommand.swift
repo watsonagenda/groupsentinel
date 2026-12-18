@@ -55,7 +55,7 @@ public struct MessageEngineCommand: Sendable {
                 throw MessageEngineCommandError.timeout
             }
 
-            process.waitUntilExit()
+            // macOS 26 上进程退出后再调 waitUntilExit() 可能丢唤醒；isRunning 已确认结束。
             let exitStatus = process.terminationStatus
             let stdoutData = await readToEnd(stdoutPipe.fileHandleForReading)
             let stderrData = await readToEnd(stderrPipe.fileHandleForReading)

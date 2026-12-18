@@ -45,6 +45,8 @@ public struct RestoreQQAction: Sendable {
                 throw RestoreQQError.timeout
             }
 
+            // macOS 26 上进程退出后再调 waitUntilExit() 可能丢唤醒；isRunning 已确认结束。
+            let exitStatus = process.terminationStatus
             let stdout = String(
                 data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(),
                 encoding: .utf8
@@ -53,9 +55,8 @@ public struct RestoreQQAction: Sendable {
                 data: stderrPipe.fileHandleForReading.readDataToEndOfFile(),
                 encoding: .utf8
             )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            process.waitUntilExit()
 
-            guard process.terminationStatus == 0 else {
+            guard exitStatus == 0 else {
                 throw RestoreQQError.failed(stderr.isEmpty ? stdout : stderr)
             }
             return stdout.isEmpty ? "QQ 入口已还原" : stdout
