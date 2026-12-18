@@ -35,13 +35,6 @@ public struct RestoreQQAction: Sendable {
         process.standardError = stderrPipe
         try process.run()
 
-        async let stdoutBytes = EngineCommandRuntime.collectOutput(
-            stdoutPipe.fileHandleForReading
-        )
-        async let stderrBytes = EngineCommandRuntime.collectOutput(
-            stderrPipe.fileHandleForReading
-        )
-
         do {
             let timeout = timeoutOverride ?? Self.defaultTimeout
             let deadline = Date().addingTimeInterval(timeout)
@@ -52,14 +45,17 @@ public struct RestoreQQAction: Sendable {
                 throw RestoreQQError.timeout
             }
 
+            let stdout = String(
+                data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(),
+                encoding: .utf8
+            )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let stderr = String(
+                data: stderrPipe.fileHandleForReading.readDataToEndOfFile(),
+                encoding: .utf8
+            )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             process.waitUntilExit()
-            let exitStatus = process.terminationStatus
-            let stdout = String(data: await stdoutBytes, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let stderr = String(data: await stderrBytes, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-            guard exitStatus == 0 else {
+            guard process.terminationStatus == 0 else {
                 throw RestoreQQError.failed(stderr.isEmpty ? stdout : stderr)
             }
             return stdout.isEmpty ? "QQ 入口已还原" : stdout

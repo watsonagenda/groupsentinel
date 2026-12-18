@@ -46,13 +46,6 @@ public struct MessageEngineCommand: Sendable {
         process.standardError = stderrPipe
         try process.run()
 
-        async let stdoutBytes = EngineCommandRuntime.collectOutput(
-            stdoutPipe.fileHandleForReading
-        )
-        async let stderrBytes = EngineCommandRuntime.collectOutput(
-            stderrPipe.fileHandleForReading
-        )
-
         do {
             let deadline = Date().addingTimeInterval(timeout)
             while process.isRunning && Date() < deadline {
@@ -64,8 +57,8 @@ public struct MessageEngineCommand: Sendable {
 
             process.waitUntilExit()
             let exitStatus = process.terminationStatus
-            let stdoutData = await stdoutBytes
-            let stderrData = await stderrBytes
+            let stdoutData = await readToEnd(stdoutPipe.fileHandleForReading)
+            let stderrData = await readToEnd(stderrPipe.fileHandleForReading)
             let stdout = String(data: stdoutData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let stderr = String(data: stderrData, encoding: .utf8)?
@@ -88,6 +81,21 @@ public struct MessageEngineCommand: Sendable {
         }
     }
 
+    private func readToEnd(_ handle: FileHandle) async -> Data {
+        await withCheckedContinuation { continuation in
+            let box = ReadBuffer()
+            handle.readabilityHandler = { fileHandle in
+                let chunk = fileHandle.availableData
+                if chunk.isEmpty {
+                    fileHandle.readabilityHandler = nil
+                    continuation.resume(returning: box.value)
+                } else {
+                    box.append(chunk)
+                }
+            }
+        }
+    }
+
     private func arguments(for action: Action) -> [String] {
         switch action {
         case .status:
@@ -95,6 +103,23 @@ public struct MessageEngineCommand: Sendable {
         case .install:
             return ["msgengine-install", "-c", "config.yaml"]
         }
+    }
+}
+
+private final class ReadBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+
+    var value: Data {
+        lock.lock()
+        defer { lock.unlock() }
+        return data
+    }
+
+    func append(_ chunk: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        data.append(chunk)
     }
 }
 
