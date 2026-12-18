@@ -138,7 +138,9 @@ func TestCleanupStaleKillsOnlyMatching(t *testing.T) {
 
 	spawn := func(t *testing.T) *exec.Cmd {
 		t.Helper()
-		cmd := exec.Command("/bin/sh", "-c", "sleep 60")
+		// 保留尾随命令，避免 shell 直接把自身 exec 成 sleep，导致 ps 看到的
+		// 是 sleep 而不是测试预期的 sh -c。
+		cmd := exec.Command("/bin/sh", "-c", "sleep 60; :")
 		cmd.SysProcAttr = newSysProcAttr()
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
@@ -152,7 +154,7 @@ func TestCleanupStaleKillsOnlyMatching(t *testing.T) {
 	st := stateFile{
 		SupervisorPID: os.Getpid() + 1000000, // 一定不在运行
 		Children: []stateChild{
-			{Name: "fake", PID: child.Process.Pid, Command: []string{"/bin/sh", "-c", "sleep 60"}},
+			{Name: "fake", PID: child.Process.Pid, Command: []string{"/bin/sh", "-c", "sleep 60; :"}},
 			{Name: "other", PID: other.Process.Pid, Command: []string{"node", "definitely-not-this-process.js"}},
 		},
 	}
