@@ -31,14 +31,14 @@ final class ConfigEditDraftTests: XCTestCase {
         let config = try Self.config(llmProvider: "off")
         var draft = ConfigEditDraft(config: config)
         draft.llmProvider = "openai_compatible"
-        draft.llmBaseURL = "  http://127.0.0.1:3425/v1  "
+        draft.llmBaseURL = "  http://127.0.0.1:3425/v2  "
         draft.llmModel = "group/qunshao-judge"
         draft.llmAPIKey = "new-secret"
 
         let request = draft.buildRequest(against: config)
 
         XCTAssertEqual(request.llmProvider, "openai_compatible")
-        XCTAssertEqual(request.llmBaseURL, "http://127.0.0.1:3425/v1")
+        XCTAssertEqual(request.llmBaseURL, "http://127.0.0.1:3425/v2")
         XCTAssertEqual(request.llmModel, "group/qunshao-judge")
         XCTAssertEqual(request.llmAPIKey, "new-secret")
     }
