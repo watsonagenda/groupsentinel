@@ -55,6 +55,28 @@ public struct TrainStatus: Decodable, Sendable {
     }
 }
 
+public struct TrainingPollingState: Sendable {
+    public private(set) var status: TrainStatus
+
+    public init(status: TrainStatus = .empty) {
+        self.status = status
+    }
+
+    public mutating func startAccepted(_ status: TrainStatus) {
+        self.status = status
+    }
+
+    public mutating func refreshSucceeded(_ status: TrainStatus) {
+        self.status = status
+    }
+
+    public mutating func refreshFailed() {}
+
+    public var needsPolling: Bool {
+        status.isActive
+    }
+}
+
 public struct TrainSession: Decodable, Sendable, Identifiable {
     public let id: String
     public let status: String
@@ -268,6 +290,35 @@ public struct AnalysisStartAck: Decodable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         job = try? c.decodeIfPresent(AnalysisJob.self, forKey: .job)
         train = try? c.decodeIfPresent(TrainStatus.self, forKey: .train)
+    }
+}
+
+public struct AnalysisPollingState: Sendable {
+    public private(set) var status: AnalysisStatus
+    public private(set) var startPending: Bool
+
+    public init(status: AnalysisStatus = .empty, startPending: Bool = false) {
+        self.status = status
+        self.startPending = startPending
+    }
+
+    public mutating func startAccepted(_ ack: AnalysisStartAck) {
+        startPending = ack.started
+    }
+
+    public mutating func refreshSucceeded(_ status: AnalysisStatus) {
+        self.status = status
+        startPending = false
+    }
+
+    public mutating func refreshFailed() {}
+
+    public var needsPolling: Bool {
+        needsPolling(for: status)
+    }
+
+    public func needsPolling(for status: AnalysisStatus) -> Bool {
+        startPending || status.job?.status == "running"
     }
 }
 

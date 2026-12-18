@@ -62,6 +62,24 @@ final class ThreeTabNavigationTests: XCTestCase {
         XCTAssertTrue(source.contains("await refreshRules()"))
     }
 
+    func testLearningSheetCarriesPollingStateAcrossStages() throws {
+        let sheet = try Self.appSource("LearningSheet.swift")
+        let training = try Self.appSource("TrainingView.swift")
+        let analysis = try Self.appSource("AnalysisView.swift")
+
+        XCTAssertTrue(sheet.contains("@State private var analysisPolling = AnalysisPollingState()"))
+        XCTAssertTrue(sheet.contains("TrainingView(model: model) { ack in"))
+        XCTAssertTrue(sheet.contains("analysisPolling.startAccepted(ack)"))
+        XCTAssertTrue(sheet.contains("AnalysisView(model: model, polling: $analysisPolling)"))
+        XCTAssertTrue(training.contains("@State private var polling = TrainingPollingState()"))
+        XCTAssertTrue(training.contains("polling.refreshFailed()"))
+        XCTAssertTrue(training.contains("if polling.needsPolling {"))
+        XCTAssertTrue(analysis.contains("@Binding var polling: AnalysisPollingState"))
+        XCTAssertTrue(analysis.contains("polling.startAccepted(ack)"))
+        XCTAssertTrue(analysis.contains("polling.refreshFailed()"))
+        XCTAssertTrue(analysis.contains("if needsPolling {"))
+    }
+
     func testSettingsHostsEngineAndModelWithoutDuplicateProfileEditor() throws {
         let settings = try Self.appSource("SettingsView.swift")
         let engine = try Self.appSource("ContentView.swift")

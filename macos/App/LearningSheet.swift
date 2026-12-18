@@ -7,7 +7,7 @@ struct LearningSheet: View {
     @ObservedObject var model: EngineViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var stage: Stage = .training
-    @State private var analysisStartPending = false
+    @State private var analysisPolling = AnalysisPollingState()
 
     enum Stage: String, CaseIterable, Identifiable {
         case training
@@ -57,12 +57,12 @@ struct LearningSheet: View {
                 Group {
                     switch stage {
                     case .training:
-                        TrainingView(model: model) {
-                            analysisStartPending = true
+                        TrainingView(model: model) { ack in
+                            analysisPolling.startAccepted(ack)
                             stage = .analysis
                         }
                     case .analysis:
-                        AnalysisView(model: model, startPending: $analysisStartPending)
+                        AnalysisView(model: model, polling: $analysisPolling)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

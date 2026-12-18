@@ -6,9 +6,9 @@ import QunshaoDesign
 /// 业务门槛由服务端裁决：dry_run、LLM 状态、最少确认数、采样参数。
 struct TrainingView: View {
     @ObservedObject var model: EngineViewModel
-    let onAnalysisStarted: () -> Void
+    let onAnalysisStarted: (AnalysisStartAck) -> Void
 
-    @State private var train = TrainStatus.empty
+    @State private var polling = TrainingPollingState()
     @State private var config: ConfigSnapshot?
     @State private var cards: [Card] = []
     @State private var targetCount = 0
@@ -21,10 +21,12 @@ struct TrainingView: View {
     @State private var pollToken = UUID()
     @State private var dataLoaded = false
 
-    init(model: EngineViewModel, onAnalysisStarted: @escaping () -> Void = {}) {
+    init(model: EngineViewModel, onAnalysisStarted: @escaping (AnalysisStartAck) -> Void = { _ in }) {
         _model = ObservedObject(wrappedValue: model)
         self.onAnalysisStarted = onAnalysisStarted
     }
+
+    private var train: TrainStatus { polling.status }
 
     private var failure: LoadFailurePresentation {
         LoadFailurePresentation(hasData: dataLoaded, message: errorText)
@@ -279,7 +281,7 @@ struct TrainingView: View {
 
     private func loadAndStartPolling(initial: Bool) async {
         await load(initial: initial)
-        if train.isActive {
+        if polling.needsPolling {
             pollToken = UUID()
         }
     }
@@ -289,7 +291,7 @@ struct TrainingView: View {
         defer { loading = false }
         do {
             let t = try await model.getTrain()
-            train = t
+            polling.refreshSucceeded(t)
             dataLoaded = true
             if config == nil || initial {
                 config = try await model.getConfig()
@@ -307,14 +309,14 @@ struct TrainingView: View {
             }
             errorText = nil
         } catch {
+            polling.refreshFailed()
             errorText = error.localizedDescription
         }
     }
 
     private func pollIfNeeded() async {
         while !Task.isCancelled {
-            let active = isCollecting || isAnalyzing
-            if !active { return }
+            guard polling.needsPolling else { return }
             do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
             await load()
         }
@@ -322,11 +324,13 @@ struct TrainingView: View {
 
     private func start() async {
         do {
-            train = try await model.startTrain(targetCount: targetCount, targetHours: targetHours)
+            polling.startAccepted(
+                try await model.startTrain(targetCount: targetCount, targetHours: targetHours)
+            )
             notice = "采样已开始"
             actionError = nil
             await load()
-            if train.isActive {
+            if polling.needsPolling {
                 pollToken = UUID()
             }
         } catch { actionError = error.localizedDescription }
@@ -334,7 +338,7 @@ struct TrainingView: View {
 
     private func stop() async {
         do {
-            train = try await model.stopTrain()
+            polling.refreshSucceeded(try await model.stopTrain())
             notice = "已进入确认"
             actionError = nil
             await load()
@@ -343,7 +347,7 @@ struct TrainingView: View {
 
     private func abandon() async {
         do {
-            train = try await model.abandonTrain()
+            polling.refreshSucceeded(try await model.abandonTrain())
             notice = "采样已放弃"
             cards = []
             actionError = nil
@@ -363,14 +367,16 @@ struct TrainingView: View {
         guard let session else { return }
         do {
             let ack = try await model.startAnalysis(sessionID: session.id)
-            train = ack.train ?? train
+            if let updated = ack.train {
+                polling.refreshSucceeded(updated)
+            }
             notice = "分析已开始，完成后会显示在「分析与采纳」"
             actionError = nil
             if ack.started {
-                onAnalysisStarted()
+                onAnalysisStarted(ack)
             } else {
                 await load()
-                if train.isActive {
+                if polling.needsPolling {
                     pollToken = UUID()
                 }
             }

@@ -6,9 +6,8 @@ import QunshaoDesign
 /// 草稿规则一律停用；启用是明确动作，采纳由服务端落库。
 struct AnalysisView: View {
     @ObservedObject var model: EngineViewModel
-    @Binding var startPending: Bool
+    @Binding var polling: AnalysisPollingState
 
-    @State private var status = AnalysisStatus.empty
     @State private var record: AnalysisRecord?
     @State private var stats: ReviewStats?
     @State private var selectedRuleIdxs: Set<Int> = []
@@ -26,12 +25,13 @@ struct AnalysisView: View {
         LoadFailurePresentation(hasData: dataLoaded, message: errorText)
     }
 
+    private var status: AnalysisStatus { polling.status }
     private var running: Bool { status.job?.status == "running" }
-    private var needsPolling: Bool { running || startPending }
+    private var needsPolling: Bool { polling.needsPolling }
 
-    init(model: EngineViewModel, startPending: Binding<Bool> = .constant(false)) {
+    init(model: EngineViewModel, polling: Binding<AnalysisPollingState> = .constant(AnalysisPollingState())) {
         _model = ObservedObject(wrappedValue: model)
-        _startPending = startPending
+        _polling = polling
     }
 
     var body: some View {
@@ -245,22 +245,25 @@ struct AnalysisView: View {
         loading = true
         defer { loading = false }
         do {
-            status = try await model.getAnalysisStatus()
-            startPending = false
-            stats = try await model.getReviewStats(scopeHours: 0)
-            if let latest = status.latest {
+            let fetchedStatus = try await model.getAnalysisStatus()
+            let fetchedStats = try await model.getReviewStats(scopeHours: 0)
+            var fetchedRecord: AnalysisRecord?
+            if let latest = fetchedStatus.latest {
                 let newRecord = try await model.getAnalysis(id: latest.id)
-                record = newRecord
+                fetchedRecord = newRecord
                 if selectedRuleIdxs.isEmpty && !newRecord.accepted {
                     selectedRuleIdxs = Set(0..<newRecord.rules.count)
                 }
             } else {
-                record = nil
                 selectedRuleIdxs = []
             }
+            stats = fetchedStats
+            record = fetchedRecord
+            polling.refreshSucceeded(fetchedStatus)
             dataLoaded = true
             errorText = nil
         } catch {
+            polling.refreshFailed()
             errorText = error.localizedDescription
         }
     }
@@ -286,7 +289,7 @@ struct AnalysisView: View {
             let ack = try await model.startAnalysis(sessionID: nil)
             notice = "分析已开始"
             actionError = nil
-            startPending = ack.started
+            polling.startAccepted(ack)
             await loadAndStartPolling(initial: false)
         } catch { actionError = error.localizedDescription }
     }
