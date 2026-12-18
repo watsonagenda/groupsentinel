@@ -66,7 +66,7 @@ final class ConfigEditDraftTests: XCTestCase {
     func testRequestDoesNotRewriteUnchangedFields() throws {
         let config = try Self.config()
         var draft = ConfigEditDraft(config: config)
-        draft.trainTargetCount = 250
+        draft.targetCount = 250
 
         let request = draft.buildRequest(against: config)
 
