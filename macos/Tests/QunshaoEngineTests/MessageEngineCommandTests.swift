@@ -138,8 +138,8 @@ final class MessageEngineCommandTests: XCTestCase {
     func testHungStatusCommandIsTerminatedAtTimeout() async throws {
         let pidFile = tempDir.appendingPathComponent("pid.txt")
         let script = try makeFakeEngine(#"""
-        printf '%s\n' "$$" > "\#(pidFile.path)"
         trap '' TERM
+        printf '%s\n' "$$" > "\#(pidFile.path)"
         echo status-start
         while :; do sleep 0.05; done
         """#)
@@ -164,6 +164,52 @@ final class MessageEngineCommandTests: XCTestCase {
         )!
         let terminated = try await waitUntil(seconds: 3) { !isProcessAlive(pid) }
         XCTAssertTrue(terminated, "SIGKILL 后不得留下进程")
+    }
+
+    func testCancelledStatusCommandIsTerminatedWithKill() async throws {
+        let pidFile = tempDir.appendingPathComponent("cancelled-pid.txt")
+        let script = try makeFakeEngine(#"""
+        trap '' TERM
+        printf '%s\n' "$$" > "\#(pidFile.path)"
+        echo status-start
+        while :; do sleep 0.05; done
+        """#)
+        let command = try XCTUnwrap(
+            MessageEngineCommand(binaryURL: script, workingDirectory: tempDir)
+        )
+
+        let task = Task { try await command.run(.status) }
+        let started = try await waitUntil(seconds: 3) {
+            guard let raw = try? String(contentsOf: pidFile, encoding: .utf8) else {
+                return false
+            }
+            return !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        XCTAssertTrue(started, "命令应在取消前启动")
+        let pid = try Int32(
+            String(contentsOf: pidFile, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        )!
+        defer {
+            if isProcessAlive(pid) {
+                kill(pid, SIGKILL)
+            }
+        }
+
+        task.cancel()
+        let box = OutputBox()
+        try await withTimeout(seconds: 4) {
+            do {
+                box.value = try await task.value
+            } catch is CancellationError {
+                box.value = "cancelled"
+            } catch {
+                box.value = "unexpected"
+            }
+        }
+        XCTAssertEqual(box.value, "cancelled")
+        let terminated = try await waitUntil(seconds: 3) { !isProcessAlive(pid) }
+        XCTAssertTrue(terminated, "任务取消后 SIGKILL 不得留下进程")
     }
 
     func testInstallPassesFixedConfigArgumentAndSurfacesErrorText() async throws {

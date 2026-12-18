@@ -53,11 +53,28 @@ final class RestoreQQTests: XCTestCase {
         }
     }
 
+    func testRestoreDrainsLargeStdoutAndStderrConcurrently() async throws {
+        let script = try makeFakeEngine(#"""
+        python3 -c 'import sys; sys.stdout.write("o" * 200000)' &
+        stdout_pid=$!
+        python3 -c 'import sys; sys.stderr.write("e" * 200000)' &
+        stderr_pid=$!
+        wait "$stdout_pid"
+        wait "$stderr_pid"
+        """#)
+        let action = try XCTUnwrap(
+            RestoreQQAction(binaryURL: script, workingDirectory: tempDir, timeout: 3)
+        )
+
+        let output = try await action.run()
+        XCTAssertEqual(output.utf8.count, 200_000)
+    }
+
     func testHungRestoreIsTerminatedAtTimeout() async throws {
         let pidFile = tempDir.appendingPathComponent("pid.txt")
         let script = try makeFakeEngine(#"""
-        printf '%s\n' "$$" > "\#(pidFile.path)"
         trap '' TERM
+        printf '%s\n' "$$" > "\#(pidFile.path)"
         echo restore-start
         while :; do sleep 0.05; done
         """#)
@@ -91,15 +108,20 @@ final class RestoreQQTests: XCTestCase {
             String(contentsOf: pidFile, encoding: .utf8)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         )!
-        XCTAssertTrue(
-            try await waitForRestoreProcessExit(seconds: 3) { !restoreProcessAlive(pid) },
-            "SIGKILL 后不得留下进程"
-        )
+        let terminated = try await waitForRestoreProcessExit(seconds: 3) {
+            !restoreProcessAlive(pid)
+        }
+        XCTAssertTrue(terminated, "SIGKILL 后不得留下进程")
     }
 
     func testNonFileWorkingDirectoryIsRejected() throws {
         let invalid = try XCTUnwrap(URL(string: "https://example.invalid"))
         XCTAssertNil(RestoreQQAction(binaryURL: tempDir, workingDirectory: invalid))
+    }
+
+    func testNonFileBinaryURLIsRejected() throws {
+        let invalid = try XCTUnwrap(URL(string: "https://example.invalid/fake-engine"))
+        XCTAssertNil(RestoreQQAction(binaryURL: invalid, workingDirectory: tempDir))
     }
 
     func testRootURLIsAcceptedBecauseProcessNeedsAWorkingDirectory() throws {

@@ -31,6 +31,8 @@ public struct MessageEngineCommand: Sendable {
     }
 
     public func run(_ action: Action) async throws -> String {
+        try Task.checkCancellation()
+
         let timeout = timeoutOverride ?? Self.defaultTimeout(for: action)
         let process = Process()
         process.executableURL = binaryURL
@@ -44,30 +46,29 @@ public struct MessageEngineCommand: Sendable {
         process.standardError = stderrPipe
         try process.run()
 
+        async let stdoutBytes = EngineCommandRuntime.collectOutput(
+            stdoutPipe.fileHandleForReading
+        )
+        async let stderrBytes = EngineCommandRuntime.collectOutput(
+            stderrPipe.fileHandleForReading
+        )
+
         do {
             let deadline = Date().addingTimeInterval(timeout)
             while process.isRunning && Date() < deadline {
                 try await Task.sleep(nanoseconds: 50_000_000)
             }
             if process.isRunning {
-                process.terminate()
-                let graceDeadline = Date().addingTimeInterval(1)
-                while process.isRunning && Date() < graceDeadline {
-                    try await Task.sleep(nanoseconds: 50_000_000)
-                }
-                if process.isRunning {
-                    kill(process.processIdentifier, SIGKILL)
-                }
-                stdoutPipe.fileHandleForReading.readabilityHandler = nil
-                stderrPipe.fileHandleForReading.readabilityHandler = nil
                 throw MessageEngineCommandError.timeout
             }
+
+            process.waitUntilExit()
             let exitStatus = process.terminationStatus
-            let stdoutData = await readToEnd(stdoutPipe.fileHandleForReading)
-            let stderrData = await readToEnd(stderrPipe.fileHandleForReading)
-            let stdout = String(data: await stdoutData, encoding: .utf8)?
+            let stdoutData = await stdoutBytes
+            let stderrData = await stderrBytes
+            let stdout = String(data: stdoutData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let stderr = String(data: await stderrData, encoding: .utf8)?
+            let stderr = String(data: stderrData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
             guard exitStatus == 0 else {
@@ -75,9 +76,7 @@ public struct MessageEngineCommand: Sendable {
             }
             return stdout
         } catch {
-            if process.isRunning {
-                process.terminate()
-            }
+            await EngineCommandRuntime.stop(process)
             throw error
         }
     }
@@ -86,21 +85,6 @@ public struct MessageEngineCommand: Sendable {
         switch action {
         case .status: return 3
         case .install: return 30
-        }
-    }
-
-    private func readToEnd(_ handle: FileHandle) async -> Data {
-        await withCheckedContinuation { continuation in
-            let box = ReadBuffer()
-            handle.readabilityHandler = { fileHandle in
-                let chunk = fileHandle.availableData
-                if chunk.isEmpty {
-                    fileHandle.readabilityHandler = nil
-                    continuation.resume(returning: box.value)
-                } else {
-                    box.append(chunk)
-                }
-            }
         }
     }
 
@@ -125,22 +109,5 @@ public enum MessageEngineCommandError: LocalizedError {
         case .timeout:
             return "消息引擎命令超时"
         }
-    }
-}
-
-private final class ReadBuffer: @unchecked Sendable {
-    private let lock = NSLock()
-    private var data = Data()
-
-    var value: Data {
-        lock.lock()
-        defer { lock.unlock() }
-        return data
-    }
-
-    func append(_ chunk: Data) {
-        lock.lock()
-        defer { lock.unlock() }
-        data.append(chunk)
     }
 }
