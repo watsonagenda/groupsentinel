@@ -6,6 +6,7 @@ import QunshaoDesign
 /// 草稿规则一律停用；启用是明确动作，采纳由服务端落库。
 struct AnalysisView: View {
     @ObservedObject var model: EngineViewModel
+    @Binding var startPending: Bool
 
     @State private var status = AnalysisStatus.empty
     @State private var record: AnalysisRecord?
@@ -26,6 +27,12 @@ struct AnalysisView: View {
     }
 
     private var running: Bool { status.job?.status == "running" }
+    private var needsPolling: Bool { running || startPending }
+
+    init(model: EngineViewModel, startPending: Binding<Bool> = .constant(false)) {
+        _model = ObservedObject(wrappedValue: model)
+        _startPending = startPending
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -229,7 +236,7 @@ struct AnalysisView: View {
 
     private func loadAndStartPolling(initial: Bool) async {
         await load(initial: initial)
-        if running {
+        if needsPolling {
             pollToken = UUID()
         }
     }
@@ -239,6 +246,7 @@ struct AnalysisView: View {
         defer { loading = false }
         do {
             status = try await model.getAnalysisStatus()
+            startPending = false
             stats = try await model.getReviewStats(scopeHours: 0)
             if let latest = status.latest {
                 let newRecord = try await model.getAnalysis(id: latest.id)
@@ -259,7 +267,7 @@ struct AnalysisView: View {
 
     private func pollIfNeeded() async {
         while !Task.isCancelled {
-            guard running else { return }
+            guard needsPolling else { return }
             do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
             await load()
         }
@@ -275,13 +283,11 @@ struct AnalysisView: View {
 
     private func start() async {
         do {
-            _ = try await model.startAnalysis(sessionID: nil)
+            let ack = try await model.startAnalysis(sessionID: nil)
             notice = "分析已开始"
             actionError = nil
-            await load()
-            if running {
-                pollToken = UUID()
-            }
+            startPending = ack.started
+            await loadAndStartPolling(initial: false)
         } catch { actionError = error.localizedDescription }
     }
 

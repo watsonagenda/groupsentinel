@@ -5,7 +5,7 @@ import QunshaoDesign
 /// 独立日报页：预览由服务端生成，壳不聚合消息。
 struct DigestView: View {
     @ObservedObject var model: EngineViewModel
-    @State private var hours = 24
+    @State private var scope: DigestPreviewScope = .day
     @State private var digest: DigestPreview?
     @State private var loading = false
     @State private var errorText: String?
@@ -42,17 +42,17 @@ struct DigestView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: hours) { await load() }
+        .task(id: scope) { await load() }
         .onReceive(NotificationCenter.default.publisher(for: .qunshaoEngineReady)) { _ in
             Task { await load() }
         }
         .navigationTitle("日报")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Picker("范围", selection: $hours) {
-                    Text("24 小时").tag(24)
-                    Text("7 天").tag(24 * 7)
-                    Text("30 天").tag(24 * 30)
+                Picker("范围", selection: $scope) {
+                    ForEach(DigestPreviewScope.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -74,7 +74,7 @@ struct DigestView: View {
         loading = true
         defer { loading = false }
         do {
-            digest = try await model.getDigestPreview(hours: hours)
+            digest = try await model.getDigestPreview(hours: scope.rawValue)
             errorText = nil
         } catch {
             errorText = error.localizedDescription

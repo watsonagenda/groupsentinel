@@ -288,6 +288,21 @@ public struct GroupsResponse: Decodable, Sendable {
 
 // MARK: - /api/v1/digest/preview
 
+/// 日报预览只暴露服务端实际接受的范围，避免请求被静默回落。
+public enum DigestPreviewScope: Int, CaseIterable, Identifiable, Sendable {
+    case day = 24
+    case week = 168
+
+    public var id: Int { rawValue }
+
+    public var title: String {
+        switch self {
+        case .day: return "24 小时"
+        case .week: return "7 天"
+        }
+    }
+}
+
 public struct DigestPreview: Decodable, Sendable {
     public let hours: Int
     public let text: String

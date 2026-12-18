@@ -279,7 +279,7 @@ struct TrainingView: View {
 
     private func loadAndStartPolling(initial: Bool) async {
         await load(initial: initial)
-        if isCollecting || isAnalyzing {
+        if train.isActive {
             pollToken = UUID()
         }
     }
@@ -326,7 +326,7 @@ struct TrainingView: View {
             notice = "采样已开始"
             actionError = nil
             await load()
-            if isCollecting || isAnalyzing {
+            if train.isActive {
                 pollToken = UUID()
             }
         } catch { actionError = error.localizedDescription }
@@ -362,14 +362,18 @@ struct TrainingView: View {
     private func startAnalysis() async {
         guard let session else { return }
         do {
-            _ = try await model.startAnalysis(sessionID: session.id)
+            let ack = try await model.startAnalysis(sessionID: session.id)
+            train = ack.train ?? train
             notice = "分析已开始，完成后会显示在「分析与采纳」"
             actionError = nil
-            await load()
-            if isCollecting || isAnalyzing {
-                pollToken = UUID()
+            if ack.started {
+                onAnalysisStarted()
+            } else {
+                await load()
+                if train.isActive {
+                    pollToken = UUID()
+                }
             }
-            onAnalysisStarted()
         } catch { actionError = error.localizedDescription }
     }
 

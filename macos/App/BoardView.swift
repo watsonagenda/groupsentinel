@@ -484,7 +484,8 @@ struct BoardCardRow: View {
                     .font(TypographyRole.body.font)
                     .foregroundStyle(DesignColor.text)
                     .fixedSize(horizontal: false, vertical: true)
-                    .lineLimit(4)
+                    // 待定消息要有完整正文供人工确认；其余泳道保留摘要密度。
+                    .lineLimit(card.lane == .deferred ? nil : 4)
                     .textSelection(.enabled)
                 if let name = card.senderName, !name.isEmpty {
                     Text("来源：\(name)")
