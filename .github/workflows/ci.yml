@@ -1,12 +1,17 @@
 name: ci
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
 
 jobs:
+  protocol-build:
+    uses: ./.github/workflows/protocol-build.yml
+
   test:
+    needs: protocol-build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,6 +50,7 @@ jobs:
   swift-app:
     # macOS 原生壳：Swift 单测/构建 → 引擎打包 → 零残留冒烟；Go 契约夹具是共享合同门。
     # 三道门：Go 契约夹具 → Swift 单测/构建 → 真引擎零残留冒烟。
+    needs: [protocol-build, test]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +88,26 @@ jobs:
         run: go build -trimpath -ldflags="-s -w" -o macos/.build/qunshao-engine ./cmd/qunshao
       - name: generate-icon
         run: python3 -I packaging/macos/gen_icon.py
+      - name: download-protocol-artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: qunshao-msgengine-4.18.42-qs.0
+          path: protocol-artifact
+      - name: prepare-protocol-resource
+        env:
+          MSGENGINE_DIGEST: ${{ needs.protocol-build.outputs.msgengine_digest }}
+        run: |
+          set -euo pipefail
+          test -s protocol-artifact/qunshao-msgengine-4.18.42-qs.0.zip
+          rm -rf protocol-resource
+          mkdir -p protocol-resource/qunshao-msgengine
+          unzip -q protocol-artifact/qunshao-msgengine-4.18.42-qs.0.zip -d protocol-resource/qunshao-msgengine
+          test -s protocol-resource/qunshao-msgengine/napcat.mjs
+          test -s protocol-resource/qunshao-msgengine/loadNapCat.js
+          test -s protocol-resource/qunshao-msgengine/package.json
+          test -n "$MSGENGINE_DIGEST"
+          printf '{"schema":1,"version":"4.18.42-qs.0","digest":"%s","entry_file":"napcat.mjs"}\n' "$MSGENGINE_DIGEST" > protocol-resource/qunshao-msgengine/manifest.json
+          test -s protocol-resource/qunshao-msgengine/manifest.json
       - name: package-app
         env:
           VERSION: "0.7.0"
@@ -92,6 +118,7 @@ jobs:
           test -s "macos/dist/群哨（预览）.app/Contents/Resources/AppIcon.icns" || { echo "AppIcon.icns 缺失或为空" >&2; exit 1; }
           test "$(plutil -extract CFBundleIconFile raw -o - "macos/dist/群哨（预览）.app/Contents/Info.plist")" = "AppIcon" || { echo "CFBundleIconFile 不是 AppIcon" >&2; exit 1; }
           test "$(plutil -extract LSMinimumSystemVersion raw -o - "macos/dist/群哨（预览）.app/Contents/Info.plist")" = "15.0" || { echo "LSMinimumSystemVersion 不是 15.0" >&2; exit 1; }
+          test -s "macos/dist/群哨（预览）.app/Contents/Resources/qunshao-msgengine/manifest.json" || { echo "消息引擎 manifest 缺失或为空" >&2; exit 1; }
           unzip -Z1 macos/dist/qunshao-macos-preview-arm64.zip | LC_ALL=C grep -q "AppIcon.icns" || { echo "zip 里缺少 AppIcon.icns" >&2; unzip -Z1 macos/dist/qunshao-macos-preview-arm64.zip | tail -20 >&2; exit 1; }
           ls -la macos/dist
       - name: zero-residue-smoke

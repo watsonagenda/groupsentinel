@@ -1,7 +1,7 @@
 import Foundation
 
 /// 首次启动引导的只读检测。
-/// status 只暴露协议端令牌与模型密钥是否已配置，绝不回显密钥本身。
+/// status 只暴露消息引擎令牌与模型密钥是否已配置，绝不回显密钥本身。
 public struct SetupGuidance: Equatable, Sendable {
     public enum MissingItem: String, CaseIterable, Sendable {
         case accessToken
@@ -81,7 +81,7 @@ public struct SetupGuidance: Equatable, Sendable {
 extension SetupGuidance.MissingItem {
     var displayName: String {
         switch self {
-        case .accessToken: return "协议端访问令牌"
+        case .accessToken: return "消息引擎访问令牌"
         case .allowGroups: return "监控群白名单"
         case .llm: return "模型服务"
         case .sinkGroup: return "唯一目标群"

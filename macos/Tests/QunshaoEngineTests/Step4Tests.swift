@@ -39,6 +39,37 @@ final class Step4Tests: XCTestCase {
         XCTAssertEqual(obj["target_hours"] as? Int, 168)
     }
 
+    func testTrainStatusReportsWhetherSamplingNeedsPolling() throws {
+        let collecting = try decode(TrainStatus.self,
+        #"{"session":{"id":"t1","status":"collecting"}}"#)
+        let analyzing = try decode(TrainStatus.self,
+        #"{"session":{"id":"t2","status":"analyzing"}}"#)
+        let reviewing = try decode(TrainStatus.self,
+        #"{"session":{"id":"t3","status":"reviewing"}}"#)
+
+        XCTAssertTrue(collecting.isActive)
+        XCTAssertTrue(analyzing.isActive)
+        XCTAssertFalse(reviewing.isActive)
+        XCTAssertFalse(TrainStatus.empty.isActive)
+    }
+
+    func testTrainingPollingSurvivesFirstRefreshFailureAfterStart() throws {
+        let collecting = try decode(TrainStatus.self,
+        #"{"session":{"id":"t1","status":"collecting"},"collected":3}"#)
+        let done = try decode(TrainStatus.self,
+        #"{"session":{"id":"t1","status":"done"},"collected":10}"#)
+        var polling = TrainingPollingState()
+
+        polling.startAccepted(collecting)
+        polling.refreshFailed()
+        XCTAssertTrue(polling.needsPolling)
+        XCTAssertEqual(polling.status.collected, 3)
+
+        polling.refreshSucceeded(done)
+        XCTAssertFalse(polling.needsPolling)
+        XCTAssertEqual(polling.status.collected, 10)
+    }
+
     // MARK: - 分析
 
     func testAnalysisStatusDecodesJobAndLatest() throws {
@@ -86,6 +117,51 @@ final class Step4Tests: XCTestCase {
         XCTAssertTrue(ack.profileSaved)
         XCTAssertEqual(ack.rulesCreated.first?.id, "r9")
         XCTAssertEqual(ack.train?.collected, 1)
+    }
+
+    func testAnalysisStartAckReportsRunningJob() throws {
+        let running = try decode(AnalysisStartAck.self,
+        #"{"job":{"id":"an_1","status":"running"}}"#)
+        let finished = try decode(AnalysisStartAck.self,
+        #"{"job":{"id":"an_2","status":"done"}}"#)
+        let empty = try decode(AnalysisStartAck.self, #"{}"#)
+
+        XCTAssertTrue(running.started)
+        XCTAssertFalse(finished.started)
+        XCTAssertFalse(empty.started)
+    }
+
+    func testAnalysisPollingSurvivesFirstRefreshFailureAfterStart() throws {
+        let ack = try decode(AnalysisStartAck.self,
+        #"{"job":{"id":"an_1","status":"running"}}"#)
+        var polling = AnalysisPollingState()
+
+        polling.startAccepted(ack)
+        polling.refreshFailed()
+        XCTAssertTrue(polling.needsPolling(for: .empty))
+
+        polling.refreshSucceeded(.empty)
+        XCTAssertFalse(polling.needsPolling(for: .empty))
+    }
+
+    func testAnalysisPollingStopsWhenRefreshReportsCompletedJob() throws {
+        let running = try decode(AnalysisStatus.self,
+        #"{"job":{"id":"an_1","status":"running"}}"#)
+        let done = try decode(AnalysisStatus.self,
+        #"{"job":{"id":"an_1","status":"done"}}"#)
+        var polling = AnalysisPollingState()
+
+        polling.refreshSucceeded(running)
+        XCTAssertTrue(polling.needsPolling(for: running))
+
+        polling.refreshSucceeded(done)
+        XCTAssertFalse(polling.needsPolling(for: done))
+    }
+
+    func testDigestPreviewScopesStayWithinServerRange() {
+        XCTAssertEqual(DigestPreviewScope.allCases.map(\.rawValue), [24, 168])
+        XCTAssertEqual(DigestPreviewScope.allCases.map(\.title), ["24 小时", "7 天"])
+        XCTAssertTrue(DigestPreviewScope.allCases.allSatisfy { (1...168).contains($0.rawValue) })
     }
 
     // MARK: - 规则

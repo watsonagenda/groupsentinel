@@ -34,7 +34,7 @@ final class RedLineGuardTests: XCTestCase {
         XCTAssertNil(panel.fragment, "panel_url 不允许携带片段")
     }
 
-    /// 红线 3（无私聊）+ 需求「Swift 只经 HTTP API 取数」：壳不得直连协议端。
+    /// 红线 3（无私聊）+ 需求「Swift 只经 HTTP API 取数」：壳不得直连消息引擎。
     /// OneBot 只有 ws:// 反向连接一种接入方式，壳一旦出现 ws:// / onebot
     /// 字样，就是在绕过引擎自己收消息——那会让白名单与私聊丢弃失效。
     func testEngineLayerNeverTalksToOneBotDirectly() throws {
@@ -43,7 +43,7 @@ final class RedLineGuardTests: XCTestCase {
             XCTAssertFalse(src.isEmpty, "读不到 \(file)")
             for forbidden in ["ws://", "wss://", "onebot", "OneBot"] {
                 XCTAssertFalse(src.contains(forbidden),
-                               "\(file) 出现直连协议端的痕迹（\(forbidden)）：壳只能走引擎 HTTP API")
+                               "\(file) 出现直连消息引擎的痕迹（\(forbidden)）：壳只能走引擎 HTTP API")
             }
         }
     }

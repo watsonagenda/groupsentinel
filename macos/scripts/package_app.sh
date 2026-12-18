@@ -4,6 +4,7 @@
 # 布局：
 #   ${APP_NAME}.app/Contents/MacOS/Qunshao          ← Swift 可执行
 #   ${APP_NAME}.app/Contents/Resources/qunshao-engine ← Go 引擎
+#   ${APP_NAME}.app/Contents/Resources/qunshao-msgengine ← 消息引擎资源
 #
 # 预览包保持独立 CFBundleIdentifier；正式发布由调用方传 APP_NAME/BUNDLE_ID。
 set -eu
@@ -36,10 +37,18 @@ ENGINE_BIN="${QUNSHAO_ENGINE_BIN:-$ROOT/.build/qunshao-engine}"
 	exit 1
 }
 
+MSGENGINE_RESOURCE="${QUNSHAO_MSGENGINE_RESOURCE:-$REPO_ROOT/protocol-resource/qunshao-msgengine}"
+if [ ! -f "$MSGENGINE_RESOURCE/napcat.mjs" ] || [ ! -f "$MSGENGINE_RESOURCE/package.json" ] ||
+   [ ! -f "$MSGENGINE_RESOURCE/manifest.json" ]; then
+	echo "找不到消息引擎资源目录：$MSGENGINE_RESOURCE" >&2
+	exit 1
+fi
+
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$SWIFT_BIN" "$APP/Contents/MacOS/Qunshao"
 cp "$ENGINE_BIN" "$APP/Contents/Resources/qunshao-engine"
+cp -R "$MSGENGINE_RESOURCE" "$APP/Contents/Resources/qunshao-msgengine"
 chmod +x "$APP/Contents/MacOS/Qunshao" "$APP/Contents/Resources/qunshao-engine"
 if ! "$MAKE_ICNS" "$ICON_PNG" "$APP/Contents/Resources/AppIcon.icns"; then
 	echo "应用图标生成失败：请检查 $ICON_PNG 是否存在且为 1024x1024" >&2

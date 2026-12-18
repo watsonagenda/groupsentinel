@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import QunshaoEngine
+import QunshaoDesign
 
 // 第 1 步：Swift 骨架 + 进程管理。
 // 只显示引擎在线/版本；关窗、⌘Q、Dock 右键退出共用一份 SIGTERM→同步等待。
@@ -19,14 +20,16 @@ struct QunshaoApp: App {
             NavigationSplitView {
                 List(selection: $activeSidebar) {
                     ForEach(AppSidebar.allCases) { item in
-                        NavigationLink(value: item) {
-                            Label(item.title, systemImage: item.image)
-                        }
+                        sidebarRow(item)
                     }
                 }
                 .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
                 .glassSidebar()
+                .navigationSplitViewColumnWidth(
+                    min: LayoutMetrics.sidebarMinWidth,
+                    ideal: LayoutMetrics.sidebarIdealWidth
+                )
             } detail: {
                 VStack(spacing: 0) {
                     // 横幅放在详情列内，不能覆盖侧边栏或页面工具条。
@@ -48,9 +51,11 @@ struct QunshaoApp: App {
                     }
                     sidebarContent
                 }
-                .background(Color(nsColor: .windowBackgroundColor))
-                .frame(minWidth: 620)
+                .background(DesignColor.window)
+                .toolbarBackground(.visible, for: .windowToolbar)
+                .frame(minWidth: LayoutMetrics.detailMinWidth)
             }
+            .navigationSplitViewStyle(.balanced)
             .sheet(isPresented: $wizardVisible) {
                 SetupWizardView(
                     model: model,
@@ -66,6 +71,7 @@ struct QunshaoApp: App {
                     }
                 )
             }
+            .animation(Motion.standard, value: activeSidebar)
             .frame(minWidth: 840, minHeight: 480)
             .onAppear { model.startIfNeeded() }
             .task {
@@ -73,12 +79,6 @@ struct QunshaoApp: App {
                     try? await Task.sleep(for: .seconds(15))
                     guard !Task.isCancelled else { break }
                     await model.refreshStatus()
-                }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .qunshaoSelectSidebar)) { note in
-                if let raw = note.userInfo?["sidebar"] as? String,
-                   let item = AppSidebar(rawValue: raw) {
-                    activeSidebar = item
                 }
             }
             .onChange(of: model.setupGuidance) { _, guidance in
@@ -89,6 +89,30 @@ struct QunshaoApp: App {
             }
         }
         .defaultSize(width: 920, height: 560)
+        .windowStyle(.titleBar)
+        .windowToolbarStyle(.unified)
+    }
+
+    private func sidebarRow(_ item: AppSidebar) -> some View {
+        NavigationLink(value: item) {
+            if item == .board {
+                HStack {
+                    Label(item.title, systemImage: item.image)
+                    if let pending = model.pendingScopeCount, pending > 0 {
+                        Spacer(minLength: Spacing.s)
+                        Text("\(pending)")
+                            .font(TypographyRole.caption.font.monospacedDigit())
+                            .foregroundStyle(DesignColor.text)
+                            .padding(.horizontal, Spacing.s)
+                            .padding(.vertical, Spacing.xs / 2)
+                            .background(Capsule().fill(NoticeLevel.warning.color.opacity(0.15)))
+                            .accessibilityLabel("\(pending) 条当前范围内待定")
+                    }
+                }
+            } else {
+                Label(item.title, systemImage: item.image)
+            }
+        }
     }
 
     @ViewBuilder
@@ -96,22 +120,10 @@ struct QunshaoApp: App {
         switch activeSidebar {
         case .board:
             BoardView(model: model)
-        case .deferred:
-            DeferredView(model: model)
-        case .digest:
-            DigestView(model: model)
-        case .training:
-            TrainingView(model: model)
-        case .analysis:
-            AnalysisView(model: model)
         case .rules:
             RulesView(model: model)
-        case .assistant:
-            AssistantView(model: model)
         case .settings:
             SettingsView(model: model)
-        case .engine:
-            ContentView(model: model)
         case nil:
             BoardView(model: model)
         }
@@ -128,46 +140,25 @@ struct QunshaoApp: App {
 }
 
 enum AppSidebar: String, CaseIterable, Identifiable, Hashable {
-    case board, deferred, digest, training, analysis, rules, assistant, settings, engine
+    case board, rules, settings
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .board: return "看板"
-        case .deferred: return "待定"
-        case .digest: return "日报"
-        case .training: return "训练"
-        case .analysis: return "分析"
-        case .rules: return "机制"
-        case .assistant: return "助理"
+        case .rules: return "规则"
         case .settings: return "设置"
-        case .engine: return "引擎"
         }
     }
 
     var image: String {
         switch self {
         case .board: return "rectangle.split.3x1"
-        case .deferred: return "tray.full"
-        case .digest: return "doc.text"
-        case .training: return "graduationcap"
-        case .analysis: return "wand.and.stars"
-        case .rules: return "text.badge.checkmark"
-        case .assistant: return "bubble.left.and.text.bubble.right"
+        case .rules: return "list.bullet.rectangle"
         case .settings: return "gearshape"
-        case .engine: return "cpu"
         }
     }
-}
-
-extension Notification.Name {
-    static let qunshaoSelectSidebar = Notification.Name("QunshaoSelectSidebar")
-}
-
-/// 「去填写」→ 打开向导。这里保留扩展位置，避免其它页面继续引用旧通知名。
-extension SetupGuidanceBanner {
-    static let selectSettingsNotification = Notification.Name("QunshaoSelectSidebar")
 }
 
 /// 未填齐必填配置时常驻；填齐后由 ViewModel 重新读取 status 自动消失。
@@ -178,20 +169,21 @@ private struct SetupGuidanceBanner: View {
     let onOpenConfig: (String) -> Void
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(NoticeLevel.warning.color)
                 .accessibilityLabel("配置未完成")
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(guidance.title)
-                    .font(.headline)
+                    .font(TypographyRole.heading.font)
+                    .foregroundStyle(DesignColor.text)
                 Text(guidance.detail)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: Spacing.s)
             Button("打开配置", action: { onOpenConfig(configDirectory) })
                 .controlSize(.small)
                 .disabled(configDirectory.isEmpty)
@@ -202,9 +194,9 @@ private struct SetupGuidanceBanner: View {
         // 注意：不要用 accessibilityElement(children: .combine) 把横幅合成一个元素，
         // 那样两个按钮就不再是独立可点控件，真实用户也用不了。
         .accessibilityElement(children: .contain)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(Color.orange.opacity(0.12))
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.m)
+        .background(NoticeLevel.warning.color.opacity(0.10))
     }
 }
 
@@ -249,12 +241,16 @@ final class EngineViewModel: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var engineVersion: String = ""
     @Published private(set) var connected: Bool = false
-    @Published private(set) var pending: Int = 0
+    @Published private(set) var pending: Int?
+    @Published private(set) var pendingScopeCount: Int?
     @Published private(set) var dryRun: Bool = true
     @Published private(set) var setupGuidance: SetupGuidance?
     private var latestStatus: StatusResponse?
     /// 引擎配置所在目录。握手时就记下，引擎退出后仍可用（查日志/重启都要用）。
     @Published private(set) var configDirectory: String = ""
+    @Published private(set) var messageEngineStatus: MessageEngineCommand.Status?
+    @Published private(set) var isQQApplicationInstalled: Bool = false
+    private var configPath: String?
     private var client: EngineClient?
     private var started = false
 
@@ -268,6 +264,16 @@ final class EngineViewModel: ObservableObject {
         _ = EngineRuntime.shared.shutdownBlocking()
         started = false
         startIfNeeded()
+    }
+
+    func refreshMessageEngineStatus() async {
+        let status = try? await runMessageEngineCommand(.status)
+        messageEngineStatus = status.flatMap { raw in
+            try? JSONDecoder().decode(MessageEngineCommand.Status.self, from: Data(raw.utf8))
+        }
+        isQQApplicationInstalled = FileManager.default.fileExists(
+            atPath: URL(fileURLWithPath: "/Applications/QQ.app", isDirectory: true).path
+        )
     }
 
     private func start() {
@@ -298,12 +304,16 @@ final class EngineViewModel: ObservableObject {
                         return
                     }
                     self.client = try? EngineClient.from(handshake: handshake)
+                    self.configPath = handshake.configPath
                     self.configDirectory = (handshake.configPath as NSString).deletingLastPathComponent
                     self.state = .running(handshake)
                     // 各视图的首次加载可能跑在 client 就绪之前（那时请求发不出去），
                     // 这里统一通知它们重新加载。
                     NotificationCenter.default.post(name: .qunshaoEngineReady, object: nil)
-                    Task { await self.refreshStatus() }
+                    Task {
+                        await self.refreshStatus()
+                        await self.refreshMessageEngineStatus()
+                    }
                 }
             }, onExit: { [weak self] code in
                 Task { @MainActor in
@@ -329,6 +339,8 @@ final class EngineViewModel: ObservableObject {
             lastError = nil
         } catch {
             lastError = error.localizedDescription
+            pending = nil
+            pendingScopeCount = nil
             // 请求失败不是配置检查结果。未知状态不编造「未完成」，避免把已有
             // 配置误当成首次启动并自动打开可整体覆盖配置的向导；看板自身会
             // 用 lastError 显示阻塞错误。
@@ -377,6 +389,10 @@ final class EngineViewModel: ObservableObject {
         return try await client.getReviewStats(scopeHours: scopeHours)
     }
 
+    func setPendingScopeCount(_ count: Int?) {
+        pendingScopeCount = count
+    }
+
     func getDigestPreview(hours: Int) async throws -> DigestPreview {
         guard let client else { throw EngineClientError.unauthorized }
         return try await client.getDigestPreview(hours: hours)
@@ -392,17 +408,23 @@ final class EngineViewModel: ObservableObject {
     @discardableResult
     func postReview(seq: Int64, lane: Lane, category: String = "", note: String = "") async throws -> Int64 {
         guard let client else { throw EngineClientError.unauthorized }
-        return try await client.postReview(seq: seq, lane: lane, category: category, note: note)
+        let result = try await client.postReview(seq: seq, lane: lane, category: category, note: note)
+        await refreshStatus()
+        return result
     }
 
     func postReviews(seqs: [Int64], lane: Lane) async throws -> BulkAck {
         guard let client else { throw EngineClientError.unauthorized }
-        return try await client.postReviews(seqs: seqs, lane: lane)
+        let result = try await client.postReviews(seqs: seqs, lane: lane)
+        await refreshStatus()
+        return result
     }
 
     func postConfirmAuto(seqs: [Int64]) async throws -> BulkAck {
         guard let client else { throw EngineClientError.unauthorized }
-        return try await client.postConfirmAuto(seqs: seqs)
+        let result = try await client.postConfirmAuto(seqs: seqs)
+        await refreshStatus()
+        return result
     }
 
     @discardableResult
@@ -422,7 +444,60 @@ final class EngineViewModel: ObservableObject {
         return try await client.postConfig(req)
     }
 
-    // MARK: - 训练 / 分析 / 规则 / 助理（第 4 步）
+    /// 调用引擎命令还原 QQ 入口；还原后重启，防止旧监督器继续拉起受管 QQ。
+    func restoreQQ() async throws {
+        guard let binary = EngineDiscovery.locate() else {
+            throw RestoreQQError.failed("找不到 qunshao-engine（应随 .app 打包在 Contents/Resources）")
+        }
+        guard let action = RestoreQQAction(
+            binaryURL: binary,
+            workingDirectory: effectiveWorkingDirectory
+        ) else {
+            throw RestoreQQError.failed("找不到可用的配置目录")
+        }
+        _ = try await action.run()
+        restart()
+        await refreshStatus()
+    }
+
+    func installMessageEngine() async throws {
+        _ = try await runMessageEngineCommand(.install)
+        await refreshMessageEngineStatus()
+    }
+
+    @discardableResult
+    private func runMessageEngineCommand(_ action: MessageEngineCommand.Action) async throws -> String {
+        guard let binary = EngineDiscovery.locate() else {
+            throw MessageEngineCommandError.failed("找不到 qunshao-engine（应随 .app 打包在 Contents/Resources）")
+        }
+        guard let command = MessageEngineCommand(
+            binaryURL: binary,
+            workingDirectory: effectiveWorkingDirectory
+        ) else {
+            throw MessageEngineCommandError.failed("找不到可用的配置目录")
+        }
+        return try await command.run(action)
+    }
+
+    private var effectiveWorkingDirectory: URL {
+        if let path = configPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !path.isEmpty {
+            return URL(fileURLWithPath: path).deletingLastPathComponent()
+        }
+        let environmentDirectory = ProcessInfo.processInfo.environment["QUNSHAO_CONFIG_DIR"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !environmentDirectory.isEmpty {
+            return URL(fileURLWithPath: environmentDirectory)
+        }
+        let configured = configDirectory
+        if !configured.isEmpty {
+            return URL(fileURLWithPath: configured)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("qunshao")
+    }
+
+    // MARK: - 学习 / 分析 / 规则 / 助理
 
     func getTrain() async throws -> TrainStatus {
         guard let client else { throw EngineClientError.unauthorized }

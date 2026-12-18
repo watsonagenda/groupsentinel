@@ -190,7 +190,7 @@ func (p *Pipeline) Flush(ctx context.Context) error {
 		for _, m := range batch {
 			v := store.Verdict{
 				Seq: m.Seq, Importance: 2, Category: "模型异常",
-				Reason: truncate(err.Error(), 40), By: "fallback", Mode: modeOf(m.TrainSession),
+				Reason: truncateRunes(err.Error(), 40), By: "fallback", Mode: modeOf(m.TrainSession),
 			}
 			if m.TrainSession != "" {
 				// 训练期：没真正判过的样本进待定，避免"模型没看"被当成"模型建议进日报"
@@ -652,7 +652,7 @@ func (p *Pipeline) DigestText(hours int) string {
 			n = 10
 		}
 		for _, r := range uncertain[:n] {
-			lines = append(lines, fmt.Sprintf("· [%d] %s | %s：%s", r.Seq, groupOf(r), senderOf(r), truncate(r.Text, 60)))
+			lines = append(lines, fmt.Sprintf("· [%d] %s | %s：%s", r.Seq, groupOf(r), senderOf(r), truncateRunes(r.Text, 60)))
 		}
 		if len(uncertain) > n {
 			lines = append(lines, fmt.Sprintf("· 还有 %d 条未列出", len(uncertain)-n))
@@ -690,7 +690,7 @@ func appendDigestEntries(lines []string, records []store.Record,
 	for _, r := range records {
 		v := bySeq[r.Seq]
 		lines = append(lines, fmt.Sprintf("- [%d] %s | %s：%s（%s）",
-			r.Seq, groupOf(r), senderOf(r), truncate(r.Text, 60), v.Reason))
+			r.Seq, groupOf(r), senderOf(r), truncateRunes(r.Text, 60), v.Reason))
 	}
 	return lines
 }
@@ -817,11 +817,4 @@ func helpText() string {
 忽略 <编号>         同「垃圾」
 规则 丢弃 <正则>     命中即不再送模型
 规则 关注 <正则>     命中直接送模型`
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }
