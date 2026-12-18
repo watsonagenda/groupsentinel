@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/watsonagenda/groupsentinel/internal/store"
 )
@@ -80,5 +81,22 @@ func TestDigestActivitySectionWithoutRegularDigest(t *testing.T) {
 	}
 	if strings.Contains(digest, "本时段没有中等重要度的消息") {
 		t.Fatalf("有活动时不得误报没有中等重要度消息：\n%s", digest)
+	}
+}
+
+func TestDigestPreservesCompleteUTF8MessageWithinRuneLimit(t *testing.T) {
+	pl := newPipelineWith(t, stubClassifier{imp: func(string) int { return 2 }})
+	const text = "今晚有维护通知，23:00 开始，预计 30 分钟结束。"
+	appendDigestRecord(t, pl, text, time.Now().Unix(), "", "值得看")
+
+	digest := pl.DigestText(24)
+	if !utf8.ValidString(digest) {
+		t.Fatalf("日报必须是合法 UTF-8：%q", digest)
+	}
+	if strings.ContainsRune(digest, utf8.RuneError) {
+		t.Fatalf("日报不得包含替换字符：%q", digest)
+	}
+	if !strings.Contains(digest, text) {
+		t.Fatalf("不足 60 个字符的中文消息必须完整保留：\n%s", digest)
 	}
 }

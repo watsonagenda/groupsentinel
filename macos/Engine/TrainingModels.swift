@@ -44,9 +44,36 @@ public struct TrainStatus: Decodable, Sendable {
     /// 供 App 层初始化视图状态；解码后的空响应安全默认为 0 / nil。
     public static let empty = TrainStatus()
 
+    /// 采样或分析仍在后台推进时，界面必须继续轮询，不能依赖一次刷新恰好成功。
+    public var isActive: Bool {
+        session?.status == "collecting" || session?.status == "analyzing"
+    }
+
     init(session: TrainSession? = nil, collected: Int = 0) {
         self.session = session
         self.collected = collected
+    }
+}
+
+public struct TrainingPollingState: Sendable {
+    public private(set) var status: TrainStatus
+
+    public init(status: TrainStatus = .empty) {
+        self.status = status
+    }
+
+    public mutating func startAccepted(_ status: TrainStatus) {
+        self.status = status
+    }
+
+    public mutating func refreshSucceeded(_ status: TrainStatus) {
+        self.status = status
+    }
+
+    public mutating func refreshFailed() {}
+
+    public var needsPolling: Bool {
+        status.isActive
     }
 }
 
@@ -255,10 +282,43 @@ public struct AnalysisStartAck: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey { case job, train }
 
+    public var started: Bool {
+        job?.status == "running"
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         job = try? c.decodeIfPresent(AnalysisJob.self, forKey: .job)
         train = try? c.decodeIfPresent(TrainStatus.self, forKey: .train)
+    }
+}
+
+public struct AnalysisPollingState: Sendable {
+    public private(set) var status: AnalysisStatus
+    public private(set) var startPending: Bool
+
+    public init(status: AnalysisStatus = .empty, startPending: Bool = false) {
+        self.status = status
+        self.startPending = startPending
+    }
+
+    public mutating func startAccepted(_ ack: AnalysisStartAck) {
+        startPending = ack.started
+    }
+
+    public mutating func refreshSucceeded(_ status: AnalysisStatus) {
+        self.status = status
+        startPending = false
+    }
+
+    public mutating func refreshFailed() {}
+
+    public var needsPolling: Bool {
+        needsPolling(for: status)
+    }
+
+    public func needsPolling(for status: AnalysisStatus) -> Bool {
+        startPending || status.job?.status == "running"
     }
 }
 

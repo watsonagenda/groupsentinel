@@ -65,7 +65,6 @@ jobs:
         working-directory: macos
         run: swift test
       - name: upload-contract-fixtures
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: qunshao-contract-fixtures

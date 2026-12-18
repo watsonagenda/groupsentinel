@@ -1,5 +1,6 @@
 import SwiftUI
 import QunshaoEngine
+import QunshaoDesign
 
 /// 看板：第 2 步（只读）+ 第 3 步（写操作）。
 /// 纪律：只渲染服务端返回的卡片，不本地重排/聚合；二次确认由服务端裁决。
@@ -7,10 +8,10 @@ struct BoardView: View {
     @ObservedObject var model: EngineViewModel
     @State private var board = BoardModel()
     @State private var stats: ReviewStats?
-    @State private var digest: DigestPreview?
-    @State private var groups: [GroupsResponse.Group] = []
     @State private var scopeHours = 24
     @State private var searchText = ""
+    @State private var filter: BoardFilter = .all
+    @State private var showDigest = false
     @State private var lastError: String?
     @State private var loading = false
 
@@ -45,7 +46,7 @@ struct BoardView: View {
     }
 
     private var selectedSeqs: [Int64] { Array(selection).sorted() }
-    private var visibleBoard: BoardModel {
+    private var searchFilteredBoard: BoardModel {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return board }
         return BoardModel(cards: board.cards.filter { card in
@@ -53,6 +54,15 @@ struct BoardView: View {
                 .compactMap { $0 }
                 .contains { $0.localizedCaseInsensitiveContains(query) }
         })
+    }
+    private var visibleBoard: BoardModel {
+        searchFilteredBoard.filtered(by: filter)
+    }
+
+    private func count(for option: BoardFilter) -> Int {
+        option == .all
+            ? searchFilteredBoard.cards.count
+            : searchFilteredBoard.cards.filter { option.includes($0.lane) }.count
     }
 
     var body: some View {
@@ -74,19 +84,14 @@ struct BoardView: View {
                 lanes
             }
             if let actionError {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    Text(actionError)
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Button("知道了") { self.actionError = nil }
-                        .controlSize(.small)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .background(Color.orange.opacity(0.12))
+                StatusNotice(
+                    level: .warning,
+                    message: actionError,
+                    actionTitle: "知道了",
+                    action: { self.actionError = nil }
+                )
+                .padding(.horizontal, Spacing.l)
+                .padding(.vertical, Spacing.m)
             }
             Divider()
             footer
@@ -96,15 +101,24 @@ struct BoardView: View {
             // 引擎就绪前 client 还是 nil，请求发不出去；就绪后重新拉一次。
             Task { await load() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .qunshaoDataChanged)) { _ in
-            Task { await load() }
-        }
         .searchable(text: $searchText, placement: .toolbar, prompt: "搜索消息")
+        .navigationTitle("看板")
         .onChange(of: searchText) { _, _ in
             selection.removeAll()
         }
+        .onChange(of: filter) { _, _ in
+            selection.removeAll()
+        }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    showDigest = true
+                } label: {
+                    Label("日报", systemImage: "doc.text")
+                }
+                .help("打开日报预览")
+                .accessibilityLabel("打开日报预览")
+
                 Button {
                     Task { await load() }
                 } label: {
@@ -114,6 +128,17 @@ struct BoardView: View {
                 .accessibilityLabel("刷新看板")
                 .disabled(loading)
             }
+        }
+        .sheet(isPresented: $showDigest) {
+            NavigationStack {
+                DigestView(model: model)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("完成") { showDigest = false }
+                        }
+                    }
+            }
+            .frame(minWidth: 720, minHeight: 520)
         }
         .alert(item: $confirmRequest) { req in
             Alert(
@@ -128,30 +153,52 @@ struct BoardView: View {
     // MARK: - 顶部
 
     private var header: some View {
-        HStack(spacing: 12) {
-            Text("看板")
-                .font(.headline)
-            Text("AI 先把每条消息按理解放进泳道。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Spacer()
-            if !selection.isEmpty {
-                Text("已选 \(selection.count) 条")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            HStack(spacing: Spacing.m) {
+                Text("AI 先把每条消息按理解放进泳道。")
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(DesignColor.textSecondary)
+                Spacer(minLength: Spacing.s)
+                scopePicker
             }
-            Menu("批量改判") {
-                ForEach(BoardModel.laneOrder, id: \.self) { lane in
-                    Button(LaneText.name(lane)) { Task { await bulkReview(to: lane) } }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Spacing.s) {
+                    ForEach(BoardFilter.allCases) { option in
+                        BoardFilterChip(
+                            filter: option,
+                            count: count(for: option),
+                            selected: filter == option
+                        ) {
+                            filter = option
+                        }
+                    }
                 }
             }
-            .disabled(selection.isEmpty || loading)
-            Button("一键同意") { Task { await confirmAuto() } }
-                .disabled(selection.isEmpty || loading)
-            scopePicker
+            if !selection.isEmpty {
+                HStack(spacing: Spacing.s) {
+                    Text("已选 \(selection.count) 条")
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.textSecondary)
+                        .fixedSize()
+                    Spacer(minLength: Spacing.s)
+                    Menu("批量改判") {
+                        ForEach(BoardModel.laneOrder, id: \.self) { lane in
+                            Button(LaneText.name(lane)) { Task { await bulkReview(to: lane) } }
+                        }
+                    }
+                    .fixedSize()
+                    .disabled(loading)
+                    Button("一键同意") { Task { await confirmAuto() } }
+                        .fixedSize()
+                        .disabled(loading)
+                    Button("取消选择") { selection.removeAll() }
+                        .fixedSize()
+                        .buttonStyle(.borderless)
+                }
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.s)
     }
 
     private var scopePicker: some View {
@@ -166,72 +213,61 @@ struct BoardView: View {
     }
 
     private var lanes: some View {
-        ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 12) {
-                ForEach(BoardModel.laneOrder, id: \.self) { lane in
-                    LaneColumn(lane: lane,
-                               cards: visibleBoard.cards(in: lane),
-                               total: visibleBoard.count(in: lane),
-                               selection: $selection,
-                               onReview: { card, newLane in Task { await review(card.seq, to: newLane) } })
-                    .frame(width: 240)
-                }
-            }
-            .padding(16)
-        }
+        GroupedBoardList(
+            board: visibleBoard,
+            lanes: filter.includedLanes,
+            selection: $selection,
+            onReview: { card, newLane in Task { await review(card.seq, to: newLane) } }
+        )
     }
 
     private var emptyState: some View {
-        VStack(spacing: 6) {
-            Text(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                 ? "这个范围里没有卡片"
-                 : "没有匹配的消息")
-                .font(.headline)
-            Text(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                 ? "消息进来后，AI 会把它们分到这里。"
-                 : "换个关键词试试。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        UnavailableState(
+            systemImage: searchText.isEmpty ? "tray" : "magnifyingglass",
+            title: emptyTitle,
+            message: emptyMessage,
+            actionTitle: "刷新",
+            action: { Task { await load() } }
+        )
+    }
+
+    private var emptyTitle: String {
+        if !searchText.isEmpty { return "没有匹配的消息" }
+        if filter != .all { return "\(filter.title)里暂时没有消息" }
+        return "这个范围没有消息"
+    }
+
+    private var emptyMessage: String {
+        if !searchText.isEmpty { return "换个关键词，或切回「全部」再看看。" }
+        if filter != .all { return "可以切回「全部」查看其他消息。" }
+        return "消息进来后，AI 会把它们分到这里。"
     }
 
     /// 取数失败必须显式报错：404 之类的失败不能伪装成「没有卡片」。
     /// 服务端错误原文照搬，不自行解释。
     private func errorState(_ message: String) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.title3)
-                .foregroundStyle(.orange)
-            Text("看板没能取到数据")
-                .font(.headline)
-            Text(message)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-            Button("重试") { Task { await load() } }
-                .controlSize(.small)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        UnavailableState(
+            systemImage: "wifi.exclamationmark",
+            title: "看板没能取到数据",
+            message: message,
+            actionTitle: "重试",
+            action: { Task { await load() } }
+        )
     }
 
     private var footer: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: Spacing.l) {
             if let stats {
                 Text("范围内 \(stats.total) 条 · 已裁决 \(stats.reviewed)")
                 Button("效果检查") { Task { await loadStats() } }
                     .disabled(loading)
             }
             Spacer()
-            if let digest {
-                Text("日报（\(digest.hours) 小时）预览")
-            }
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .font(TypographyRole.caption.font)
+        .foregroundStyle(DesignColor.textSecondary)
+        .padding(.horizontal, Spacing.l)
+        .padding(.vertical, Spacing.s)
     }
 
     // MARK: - 数据
@@ -245,8 +281,6 @@ struct BoardView: View {
             selection.removeAll()
             lastError = nil
             await loadStats()
-            digest = try? await model.getDigestPreview(hours: scopeHours)
-            groups = (try? await model.getGroups())?.groups ?? []
         } catch {
             lastError = error.localizedDescription
         }
@@ -336,149 +370,240 @@ struct BoardView: View {
     }
 }
 
-private extension Notification.Name {
-    static let qunshaoDataChanged = Notification.Name("QunshaoDataChanged")
+private let boardContentMaxWidth: CGFloat = 720
+private let laneAccentWidth: CGFloat = 3
+
+private struct BoardFilterChip: View {
+    let filter: BoardFilter
+    let count: Int
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("\(filter.title) \(count)")
+                .font(TypographyRole.caption.font.weight(.medium).monospacedDigit())
+                .foregroundStyle(selected ? DesignColor.onAccent : DesignColor.accent)
+                .padding(.horizontal, Spacing.m)
+                .padding(.vertical, Spacing.xs)
+                .background(
+                    Capsule().fill(
+                        selected ? DesignColor.accent : DesignColor.accent.opacity(0.15)
+                    )
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(filter.title)，\(count) 条")
+        .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
+    }
 }
 
-// MARK: - 单列泳道
-
-private struct LaneColumn: View {
-    let lane: Lane
-    let cards: [Card]
-    let total: Int
+private struct GroupedBoardList: View {
+    let board: BoardModel
+    let lanes: [Lane]
     @Binding var selection: Set<Int64>
     let onReview: (Card, Lane) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(LaneText.name(lane))
-                    .font(.headline)
-                Text("\(total)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Color(nsColor: .separatorColor).opacity(0.35))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.xxl) {
+                ForEach(lanes, id: \.self) { lane in
+                    VStack(alignment: .leading, spacing: Spacing.m) {
+                        HStack(spacing: Spacing.s) {
+                            Circle()
+                                .fill(lane.boardColor)
+                                .frame(width: Spacing.s, height: Spacing.s)
+                                .accessibilityHidden(true)
+                            Text(LaneText.name(lane))
+                                .font(TypographyRole.heading.font)
+                                .foregroundStyle(DesignColor.text)
+                            Text("\(board.count(in: lane))")
+                                .font(TypographyRole.caption.font.monospacedDigit())
+                                .foregroundStyle(DesignColor.textSecondary)
+                            Spacer()
+                        }
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
-                    if cards.isEmpty {
-                        Text("—")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        ForEach(cards) { card in
-                            CardRow(card: card, selected: selection.contains(card.seq)) {
-                                if selection.contains(card.seq) {
-                                    selection.remove(card.seq)
-                                } else {
-                                    selection.insert(card.seq)
+                        let cards = board.cards(in: lane)
+                        if cards.isEmpty {
+                            Text("这个泳道暂时没有卡片")
+                                .font(TypographyRole.caption.font)
+                                .foregroundStyle(DesignColor.textTertiary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, Spacing.s)
+                        } else {
+                            LazyVStack(spacing: Spacing.m) {
+                                ForEach(cards) { card in
+                                    BoardCardRow(
+                                        card: card,
+                                        selected: selection.contains(card.seq),
+                                        onToggle: toggle(card),
+                                        onReview: { newLane in onReview(card, newLane) }
+                                    )
+                                    .transition(.move(edge: .top).combined(with: .opacity))
                                 }
-                            } onReview: { newLane in
-                                onReview(card, newLane)
                             }
+                            .animation(Motion.snappy, value: cards.map(\.id))
                         }
                     }
                 }
-                .padding(2)
+            }
+            .padding(Spacing.l)
+            .frame(maxWidth: boardContentMaxWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func toggle(_ card: Card) -> () -> Void {
+        {
+            if selection.contains(card.seq) {
+                selection.remove(card.seq)
+            } else {
+                selection.insert(card.seq)
             }
         }
     }
 }
 
-private struct CardRow: View {
+struct BoardCardRow: View {
     let card: Card
     let selected: Bool
     let onToggle: () -> Void
     let onReview: (Lane) -> Void
+    @State private var hovered = false
+    @FocusState private var actionsFocused: Bool
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Toggle("", isOn: Binding(get: { selected }, set: { _ in onToggle() }))
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
-                Text("\(card.seq)")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                if card.atMe {
-                    Text("你有被 @")
-                        .font(.caption2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(Color.blue.opacity(0.15))
-                        .clipShape(Capsule())
-                }
-                Spacer()
-                Menu {
-                    ForEach(BoardModel.laneOrder, id: \.self) { lane in
-                        if lane != card.lane {
-                            Button("改判为「\(LaneText.name(lane))」") { onReview(lane) }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "arrow.left.arrow.right")
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("把这条改判到别的泳道")
-            }
-            Text(card.text)
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-                .lineLimit(4)
-            if let name = card.senderName, !name.isEmpty {
-                Text("来源：\(name)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            judgementLine
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+    private var actionsVisible: Bool {
+        hovered || selected || actionsFocused
     }
 
-    /// 判定依据（需求 §6 第 4 条）：importance / category / reason 必须可见。
-    /// 没有判定信息时不渲染这一行，不占地方；模型拿不准时显式说明。
+    var body: some View {
+        DesignCard(isSelected: selected, isHovered: hovered) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                header
+                Text(card.text)
+                    .font(TypographyRole.body.font)
+                    .foregroundStyle(DesignColor.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    // 待定消息要有完整正文供人工确认；其余泳道保留摘要密度。
+                    .lineLimit(card.lane == .deferred ? nil : 4)
+                    .textSelection(.enabled)
+                if let name = card.senderName, !name.isEmpty {
+                    Text("来源：\(name)")
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.textSecondary)
+                }
+                judgement
+            }
+        }
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: Radius.control)
+                .fill(card.lane.boardColor)
+                .frame(width: laneAccentWidth)
+                .padding(.vertical, Spacing.s)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .onTapGesture(perform: onToggle)
+        .animation(Motion.snappy, value: selected)
+    }
+
+    private var header: some View {
+        HStack(spacing: Spacing.s) {
+            Toggle("", isOn: Binding(get: { selected }, set: { _ in onToggle() }))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .accessibilityLabel("选择消息 \(card.seq)")
+            Text("\(card.seq)")
+                .font(TypographyRole.caption.font.weight(.semibold).monospacedDigit())
+                .foregroundStyle(DesignColor.textSecondary)
+            if card.ts > 0 {
+                Text(
+                    Date(timeIntervalSince1970: TimeInterval(card.ts)),
+                    format: .dateTime.month(.twoDigits).day(.twoDigits).hour().minute()
+                )
+                    .font(TypographyRole.caption.font.monospacedDigit())
+                    .foregroundStyle(DesignColor.textTertiary)
+                    .lineLimit(1)
+            }
+            if card.atMe {
+                Text("你有被 @")
+                    .font(TypographyRole.caption.font)
+                    .foregroundStyle(NoticeLevel.info.color)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+
+            Spacer(minLength: Spacing.s)
+            actions
+                .opacity(actionsVisible ? 1 : 0)
+                .animation(Motion.standard, value: actionsVisible)
+        }
+    }
+
     @ViewBuilder
-    private var judgementLine: some View {
+    private var judgement: some View {
         if card.hasVisibleJudgement {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                HStack(spacing: Spacing.s) {
                     Text("判定：\(LaneText.name(card.lane))")
-                        .font(.caption2.weight(.medium))
+                        .font(TypographyRole.caption.font.weight(.medium))
+                        .foregroundStyle(DesignColor.textSecondary)
                     if let category = card.category, !category.isEmpty {
                         Text(category)
-                            .font(.caption2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.12))
-                            .clipShape(Capsule())
+                            .font(TypographyRole.caption.font)
+                            .foregroundStyle(card.lane.boardColor)
+                            .padding(.horizontal, Spacing.s)
+                            .padding(.vertical, Spacing.xs / 2)
+                            .background(Capsule().fill(card.lane.boardColor.opacity(0.15)))
                     }
+
                     Spacer(minLength: 0)
                 }
+
                 if let reason = card.reason, !reason.isEmpty {
                     Text("理由：\(reason)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(TypographyRole.caption.font)
+                        .foregroundStyle(DesignColor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
+
                 if card.uncertain {
-                    // 红线第 5 条的界面体现：模型拿不准，交给人定。
                     Text("模型拿不准，请人工确认")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.orange)
+                        .font(TypographyRole.caption.font.weight(.medium))
+                        .foregroundStyle(NoticeLevel.warning.color)
+                        .padding(.horizontal, Spacing.s)
+                        .padding(.vertical, Spacing.xs / 2)
+                        .background(Capsule().fill(NoticeLevel.warning.color.opacity(0.15)))
                 }
             }
+        }
+    }
+
+    private var actions: some View {
+        Menu {
+            ForEach(BoardModel.laneOrder, id: \.self) { lane in
+                if lane != card.lane {
+                    Button("改判为「\(LaneText.name(lane))」") { onReview(lane) }
+                }
+            }
+        } label: {
+            Image(systemName: "arrow.left.arrow.right")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .focused($actionsFocused)
+        .help("把这条改判到别的泳道")
+        .accessibilityLabel("改判消息 \(card.seq)")
+    }
+}
+
+private extension Lane {
+    var boardColor: Color {
+        switch self {
+        case .forward: return DesignColor.laneForward
+        case .digest: return DesignColor.laneDigest
+        case .deferred: return DesignColor.laneDeferred
+        case .ignore: return DesignColor.laneIgnored
         }
     }
 }

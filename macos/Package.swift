@@ -8,6 +8,7 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [
         .library(name: "QunshaoEngine", targets: ["QunshaoEngine"]),
+        .library(name: "QunshaoDesign", targets: ["QunshaoDesign"]),
         .executable(name: "Qunshao", targets: ["QunshaoApp"]),
     ],
     targets: [
@@ -16,10 +17,15 @@ let package = Package(
             name: "QunshaoEngine",
             path: "Engine"
         ),
+        // Design 层：令牌与通用组件。禁止 import QunshaoEngine。
+        .target(
+            name: "QunshaoDesign",
+            path: "Design"
+        ),
         // App 层：SwiftUI 界面，只做投影。
         .executableTarget(
             name: "QunshaoApp",
-            dependencies: ["QunshaoEngine"],
+            dependencies: ["QunshaoEngine", "QunshaoDesign"],
             path: "App"
         ),
         .testTarget(
@@ -27,6 +33,11 @@ let package = Package(
             dependencies: ["QunshaoEngine"],
             path: "Tests/QunshaoEngineTests",
             exclude: ["Fixtures"]
+        ),
+        .testTarget(
+            name: "QunshaoDesignTests",
+            dependencies: ["QunshaoDesign"],
+            path: "Tests/QunshaoDesignTests"
         ),
     ]
 )
