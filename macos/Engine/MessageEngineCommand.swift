@@ -34,65 +34,33 @@ public struct MessageEngineCommand: Sendable {
         try Task.checkCancellation()
 
         let timeout = timeoutOverride ?? Self.defaultTimeout(for: action)
-        let process = Process()
-        process.executableURL = binaryURL
-        process.arguments = arguments(for: action)
-        process.currentDirectoryURL = workingDirectory.resolvingSymlinksInPath()
-        process.standardInput = FileHandle.nullDevice
-
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        try process.run()
-
+        let result: EngineCommandRuntime.Result
         do {
-            let deadline = Date().addingTimeInterval(timeout)
-            while process.isRunning && Date() < deadline {
-                try await Task.sleep(nanoseconds: 50_000_000)
-            }
-            if process.isRunning {
-                throw MessageEngineCommandError.timeout
-            }
-
-            // macOS 26 上进程退出后再调 waitUntilExit() 可能丢唤醒；isRunning 已确认结束。
-            let exitStatus = process.terminationStatus
-            let stdoutData = await readToEnd(stdoutPipe.fileHandleForReading)
-            let stderrData = await readToEnd(stderrPipe.fileHandleForReading)
-            let stdout = String(data: stdoutData, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let stderr = String(data: stderrData, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-            guard exitStatus == 0 else {
-                throw MessageEngineCommandError.failed(stderr.isEmpty ? stdout : stderr)
-            }
-            return stdout
-        } catch {
-            await EngineCommandRuntime.stop(process)
-            throw error
+            result = try await EngineCommandRuntime.run(
+                executableURL: binaryURL,
+                arguments: arguments(for: action),
+                currentDirectoryURL: workingDirectory.resolvingSymlinksInPath(),
+                timeout: timeout
+            )
+        } catch EngineCommandRuntime.Failure.timedOut {
+            throw MessageEngineCommandError.timeout
         }
+
+        let stdout = String(data: result.stdout, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let stderr = String(data: result.stderr, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        guard result.exitStatus == 0 else {
+            throw MessageEngineCommandError.failed(stderr.isEmpty ? stdout : stderr)
+        }
+        return stdout
     }
 
     private static func defaultTimeout(for action: Action) -> TimeInterval {
         switch action {
         case .status: return 3
         case .install: return 30
-        }
-    }
-
-    private func readToEnd(_ handle: FileHandle) async -> Data {
-        await withCheckedContinuation { continuation in
-            let box = ReadBuffer()
-            handle.readabilityHandler = { fileHandle in
-                let chunk = fileHandle.availableData
-                if chunk.isEmpty {
-                    fileHandle.readabilityHandler = nil
-                    continuation.resume(returning: box.value)
-                } else {
-                    box.append(chunk)
-                }
-            }
         }
     }
 
@@ -103,23 +71,6 @@ public struct MessageEngineCommand: Sendable {
         case .install:
             return ["msgengine-install", "-c", "config.yaml"]
         }
-    }
-}
-
-private final class ReadBuffer: @unchecked Sendable {
-    private let lock = NSLock()
-    private var data = Data()
-
-    var value: Data {
-        lock.lock()
-        defer { lock.unlock() }
-        return data
-    }
-
-    func append(_ chunk: Data) {
-        lock.lock()
-        defer { lock.unlock() }
-        data.append(chunk)
     }
 }
 

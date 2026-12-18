@@ -53,6 +53,90 @@ final class RestoreQQTests: XCTestCase {
         }
     }
 
+    func testRestoreDrainsLargeStdoutAndStderrConcurrently() async throws {
+        let script = try makeFakeEngine(#"""
+        python3 -c 'import sys; sys.stdout.write("o" * 200000)' &
+        stdout_pid=$!
+        python3 -c 'import sys; sys.stderr.write("e" * 200000)' &
+        stderr_pid=$!
+        trap 'kill "$stdout_pid" "$stderr_pid" 2>/dev/null' TERM
+        wait "$stdout_pid"
+        wait "$stderr_pid"
+        """#)
+        let action = try XCTUnwrap(
+            RestoreQQAction(binaryURL: script, workingDirectory: tempDir, timeout: 3)
+        )
+
+        let output = try await action.run()
+
+        XCTAssertEqual(output.utf8.count, 200_000)
+    }
+
+    func testRestoreTimeoutCoversDescendantHoldingPipesOpen() async throws {
+        let pidFile = tempDir.appendingPathComponent("descendant-pid.txt")
+        let script = try makeFakeEngine(#"""
+        sleep 2 &
+        child=$!
+        printf '%s\n' "$child" > "\#(pidFile.path)"
+        exit 0
+        """#)
+        let action = try XCTUnwrap(
+            RestoreQQAction(binaryURL: script, workingDirectory: tempDir, timeout: 0.25)
+        )
+
+        let started = Date()
+        do {
+            _ = try await action.run()
+            XCTFail("后代进程占用管道时也必须在总超时内返回")
+        } catch let error as RestoreQQError {
+            XCTAssertEqual(error.localizedDescription, "还原 QQ 超时")
+        }
+        let elapsed = Date().timeIntervalSince(started)
+
+        if let pid = try await waitForRestorePID(in: pidFile, seconds: 2) {
+            defer {
+                if restoreProcessAlive(pid) {
+                    kill(pid, SIGKILL)
+                }
+            }
+            XCTAssertLessThan(elapsed, 1.5)
+        } else {
+            XCTFail("未取得后代进程 PID，测试夹具失效")
+        }
+    }
+
+    func testCancelledRestoreStopsWaitingForDescendantHeldPipes() async throws {
+        let pidFile = tempDir.appendingPathComponent("cancelled-descendant-pid.txt")
+        let script = try makeFakeEngine(#"""
+        sleep 5 &
+        child=$!
+        printf '%s\n' "$child" > "\#(pidFile.path)"
+        exit 0
+        """#)
+        let action = try XCTUnwrap(
+            RestoreQQAction(binaryURL: script, workingDirectory: tempDir, timeout: 10)
+        )
+
+        let task = Task { try await action.run() }
+        let maybePID = try await waitForRestorePID(in: pidFile, seconds: 3)
+        let pid = try XCTUnwrap(maybePID)
+        defer {
+            if restoreProcessAlive(pid) {
+                kill(pid, SIGKILL)
+            }
+        }
+
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("取消后不得继续等待占用管道的后代进程")
+        } catch is CancellationError {
+            // Expected.
+        } catch {
+            XCTFail("取消后应抛出 CancellationError，实际为 \(error)")
+        }
+    }
+
     func testHungRestoreIsTerminatedAtTimeout() async throws {
         let pidFile = tempDir.appendingPathComponent("pid.txt")
         let script = try makeFakeEngine(#"""
@@ -122,6 +206,18 @@ private func waitForRestoreProcessExit(
         try await Task.sleep(nanoseconds: 50_000_000)
     }
     return condition()
+}
+
+private func waitForRestorePID(in url: URL, seconds: TimeInterval) async throws -> Int32? {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        if let raw = try? String(contentsOf: url, encoding: .utf8),
+           let pid = Int32(raw.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            return pid
+        }
+        try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    return nil
 }
 
 private func restoreProcessAlive(_ pid: Int32) -> Bool {

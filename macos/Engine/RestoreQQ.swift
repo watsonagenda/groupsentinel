@@ -23,47 +23,27 @@ public struct RestoreQQAction: Sendable {
     public func run() async throws -> String {
         try Task.checkCancellation()
 
-        let process = Process()
-        process.executableURL = binaryURL
-        process.arguments = ["msgengine-restore"]
-        process.currentDirectoryURL = workingDirectory
-        process.standardInput = FileHandle.nullDevice
-
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        try process.run()
-
+        let result: EngineCommandRuntime.Result
         do {
-            let timeout = timeoutOverride ?? Self.defaultTimeout
-            let deadline = Date().addingTimeInterval(timeout)
-            while process.isRunning && Date() < deadline {
-                try await Task.sleep(nanoseconds: 50_000_000)
-            }
-            if process.isRunning {
-                throw RestoreQQError.timeout
-            }
-
-            // macOS 26 上进程退出后再调 waitUntilExit() 可能丢唤醒；isRunning 已确认结束。
-            let exitStatus = process.terminationStatus
-            let stdout = String(
-                data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(),
-                encoding: .utf8
-            )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let stderr = String(
-                data: stderrPipe.fileHandleForReading.readDataToEndOfFile(),
-                encoding: .utf8
-            )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-            guard exitStatus == 0 else {
-                throw RestoreQQError.failed(stderr.isEmpty ? stdout : stderr)
-            }
-            return stdout.isEmpty ? "QQ 入口已还原" : stdout
-        } catch {
-            await EngineCommandRuntime.stop(process)
-            throw error
+            result = try await EngineCommandRuntime.run(
+                executableURL: binaryURL,
+                arguments: ["msgengine-restore"],
+                currentDirectoryURL: workingDirectory,
+                timeout: timeoutOverride ?? Self.defaultTimeout
+            )
+        } catch EngineCommandRuntime.Failure.timedOut {
+            throw RestoreQQError.timeout
         }
+
+        let stdout = String(data: result.stdout, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let stderr = String(data: result.stderr, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        guard result.exitStatus == 0 else {
+            throw RestoreQQError.failed(stderr.isEmpty ? stdout : stderr)
+        }
+        return stdout.isEmpty ? "QQ 入口已还原" : stdout
     }
 }
 

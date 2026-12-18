@@ -135,6 +135,25 @@ final class MessageEngineCommandTests: XCTestCase {
         XCTAssertEqual(box.value, "")
     }
 
+    func testStatusDrainsLargeStdoutAndStderrConcurrently() async throws {
+        let script = try makeFakeEngine(#"""
+        python3 -c 'import sys; sys.stdout.write("o" * 200000)' &
+        stdout_pid=$!
+        python3 -c 'import sys; sys.stderr.write("e" * 200000)' &
+        stderr_pid=$!
+        trap 'kill "$stdout_pid" "$stderr_pid" 2>/dev/null' TERM
+        wait "$stdout_pid"
+        wait "$stderr_pid"
+        """#)
+        let command = try XCTUnwrap(
+            MessageEngineCommand(binaryURL: script, workingDirectory: tempDir, timeout: 3)
+        )
+
+        let output = try await command.run(.status)
+
+        XCTAssertEqual(output.utf8.count, 200_000)
+    }
+
     func testHungStatusCommandIsTerminatedAtTimeout() async throws {
         let pidFile = tempDir.appendingPathComponent("pid.txt")
         let script = try makeFakeEngine(#"""
